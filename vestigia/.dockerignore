@@ -1,8 +1,29 @@
-venv/
-__pycache__/
-*.pyc
-.git/
-.env.local
+# State and output — PostgreSQL replaces these at runtime.
+data/
+backups/
+logs/
 *.log
 demo_*.json
 test_*.json
+
+# Secrets — belong in Secret Manager, supplied at runtime.
+.env
+.env.*
+.env.local
+*.pem
+*.key
+
+# Build noise
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+venv/
+.venv/
+.git/
+
+# Not needed at runtime
+tests/
+docs/
+replication/

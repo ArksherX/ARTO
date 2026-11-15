@@ -1,0 +1,24 @@
+# State and output — PostgreSQL replaces these at runtime.
+data/
+logs/
+backups/
+
+# Secrets — belong in Secret Manager, supplied at runtime.
+.env
+.env.*
+*.pem
+*.key
+
+# Build noise
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+venv/
+.venv/
+
+# Not needed at runtime
+tests/
+docs/
+monitoring/

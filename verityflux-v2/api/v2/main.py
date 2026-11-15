@@ -2527,6 +2527,24 @@ def _doc_store_health() -> str:
     return "healthy (local file store, no DSN configured)"
 
 
+def _task_queue_backend() -> str:
+    try:
+        from core.task_queue_store import build_task_queue
+        q = build_task_queue()
+        return getattr(q, "backend", "file")
+    except Exception:
+        return "file"
+
+
+def _cf_store_backend() -> str:
+    try:
+        from cognitive_firewall.firewall import _build_cf_store
+        store = _build_cf_store()
+        return getattr(store, "backend", "file") if store else "file"
+    except Exception:
+        return "file"
+
+
 @app.get("/health", tags=["Health"])
 async def health_check():
     """Health check endpoint"""
@@ -2546,6 +2564,8 @@ async def health_check():
             "hitl": "healthy",
         },
         "store_backend": doc_store_backend(),
+        "task_queue_backend": _task_queue_backend(),
+        "cf_store_backend": _cf_store_backend(),
         # What is actually protecting traffic right now - not just "is it up".
         "detectors": _detector_status(),
     }

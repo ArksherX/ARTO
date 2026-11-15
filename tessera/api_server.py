@@ -679,12 +679,15 @@ def health():
     # not hide which one is live.
     backend = getattr(registry, "storage_backend", "unknown")
     dsn_set = bool(os.getenv("TESSERA_DB_DSN", "").strip())
+    audit_backend = getattr(audit_logger, "_store", None)
+    audit_backend_name = getattr(audit_backend, "backend", "file") if audit_backend else "file"
     return {
         "status": "healthy",
         "service": "tessera-iam",
         "vestigia": VESTIGIA_AVAILABLE,
         "agents": len(agents),
         "registry_backend": backend,
+        "audit_chain_backend": audit_backend_name,
         "registry_warning": (
             "a DSN is configured but the registry is using a local file; "
             "agents will be lost on restart"

@@ -25,9 +25,18 @@ COPY api_server.py .
 # Supply configuration at runtime via environment variables or a mounted
 # Secret -- see ops/internal/secrets_env.md for the required variables.
 
-# Health check
+RUN mkdir -p /app/data /app/logs
+
+RUN useradd --create-home --uid 10002 tessera \
+    && chown -R tessera:tessera /app
+USER tessera
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+EXPOSE 8000
+
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD curl -f http://localhost:8000/health || exit 1
 
-# Run API server
 CMD ["python", "api_server.py"]
