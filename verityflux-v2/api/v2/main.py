@@ -703,6 +703,7 @@ _GLOBAL_DOC_PATHS = {
     "scan_results.json": _scan_store_path,
     "skill_assessments.json": _skill_assessment_store_path,
     "soc_agents.json": _agent_store_path,
+    "policy.json": _policy_path,
 }
 
 
@@ -998,15 +999,13 @@ def _save_approval_store() -> None:
 
 
 def _load_policy() -> Dict[str, Any]:
-    path = _policy_path()
-    if not path.exists():
-        return {}
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
+        doc = _doc_store().read(None, "policy.json")
+        if doc and isinstance(doc, dict):
+            return doc
     except Exception as exc:
-        logger.warning("Failed to load policy from %s: %s", path, exc)
-        return {}
+        logger.warning("Failed to load policy via doc_store: %s", exc)
+    return {}
 
 
 def _hash_api_key_value(value: str) -> str:
@@ -1136,14 +1135,8 @@ def _api_key_response_from_record(record: Dict[str, Any], *, full_key: Optional[
 
 
 def _write_policy(policy: Dict[str, Any]) -> None:
-    path = _policy_path()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # Only allow writes within repo
-        if BASE_DIR not in path.resolve().parents:
-            raise ValueError("Policy path must be within repo")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(policy, f, indent=2, sort_keys=True)
+        _doc_store().write(None, "policy.json", policy)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to write policy: {exc}")
 

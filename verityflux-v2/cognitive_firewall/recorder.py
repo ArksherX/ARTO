@@ -2,11 +2,13 @@ import json
 import os
 from datetime import datetime
 
+
 class FlightRecorder:
-    def __init__(self, log_file="logs/security_events.json"):
+    def __init__(self, log_file="logs/security_events.json", store=None):
         self.log_file = log_file
+        self._store = store
         os.makedirs(os.path.dirname(self.log_file), exist_ok=True)
-        if not os.path.exists(self.log_file):
+        if not store and not os.path.exists(self.log_file):
             with open(self.log_file, 'w') as f:
                 json.dump([], f)
 
@@ -18,15 +20,25 @@ class FlightRecorder:
         }
         logs = self.get_all_events()
         logs.append(event)
-        
-        # Keep only last 1000 events to save space
+
         if len(logs) > 1000:
             logs = logs[-1000:]
-            
+
+        if self._store:
+            self._store.write(None, "cf_security_events.json", logs)
+            return
         with open(self.log_file, 'w') as f:
             json.dump(logs, f, indent=2)
 
     def get_all_events(self):
+        if self._store:
+            try:
+                doc = self._store.read(None, "cf_security_events.json")
+                if isinstance(doc, list):
+                    return doc
+            except Exception:
+                pass
+            return []
         if not os.path.exists(self.log_file):
             return []
         try:

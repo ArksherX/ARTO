@@ -44,6 +44,50 @@ REQUIRE_TRUSTED_CONTEXT = os.getenv("VERITYFLUX_REQUIRE_TRUSTED_CONTEXT", "false
 _trusted_ctx_env = os.getenv("VERITYFLUX_TRUSTED_CONTEXT_LEVELS", "trusted,internal")
 TRUSTED_CONTEXT_LEVELS = {t.strip().lower() for t in _trusted_ctx_env.split(",") if t.strip()}
 
+# ---------------------------------------------------------------------------
+# Cognitive-firewall persistence (Postgres / JSON dual backend)
+# ---------------------------------------------------------------------------
+
+_CF_DOC_PATHS: Dict[str, Path] = {}
+
+
+def _build_cf_store(base_dir: Optional[Path] = None):
+    """Build a doc_store for cognitive firewall state.
+
+    Uses the same VERITYFLUX_DB_DSN / VERITYFLUX_STORE_STRICT env vars as the
+    API doc_store.  On the JSON backend the paths fall back to the directories
+    the embedded classes already use.
+    """
+    base = base_dir or Path(".")
+
+    path_map = {
+        "cf_secrets.json": base / ".secrets.json",
+        "cf_tenants.json": base / "multi_tenant" / "tenants.json",
+        "cf_users.json": base / "multi_tenant" / "users.json",
+        "cf_hitl_requests.json": base / "hitl_queue" / "requests.json",
+        "cf_request_count.json": base / "metrics" / "counters.json",
+        "cf_block_count.json": base / "metrics" / "counters_block.json",
+        "cf_security_events.json": base / "logs" / "security_events.json",
+    }
+    _CF_DOC_PATHS.update(path_map)
+
+    try:
+        from core.doc_store import build_doc_store
+    except ImportError:
+        return None
+
+    def _global_path(name: str) -> Path:
+        p = path_map.get(name)
+        if p is None:
+            raise KeyError(f"Unknown CF doc name: {name}")
+        return p
+
+    return build_doc_store(
+        global_path_fn=_global_path,
+        tenant_path_fn=lambda org, name: base / "tenants" / org / name,
+        iter_tenant_paths_fn=lambda name: [],
+    )
+
 
 # =============================================================================
 # ENUMS AND DATA CLASSES
@@ -505,39 +549,52 @@ class StructuredLogger:
 
 class SecretsManager:
     """Manages encrypted secrets"""
-    
-    def __init__(self, encryption_key: Optional[str] = None, secrets_file: str = ".secrets.json"):
+
+    def __init__(self, encryption_key: Optional[str] = None,
+                 secrets_file: str = ".secrets.json", store=None):
         self.secrets_file = Path(secrets_file)
+        self._store = store
         self.secrets: Dict[str, str] = {}
         self._load_secrets()
-    
+
     def get(self, key: str, default: Optional[str] = None) -> Optional[str]:
         env_value = os.getenv(key)
         if env_value:
             return env_value
         return self.secrets.get(key, default)
-    
+
     def set(self, key: str, value: str):
         self.secrets[key] = value
         self._save_secrets()
-    
+
     def delete(self, key: str):
         if key in self.secrets:
             del self.secrets[key]
             self._save_secrets()
-    
+
     def _load_secrets(self):
+        if self._store:
+            try:
+                doc = self._store.read(None, "cf_secrets.json")
+                if doc and isinstance(doc, dict):
+                    self.secrets = doc
+                    return
+            except Exception:
+                pass
         if self.secrets_file.exists():
             try:
                 with open(self.secrets_file, 'r') as f:
                     self.secrets = json.load(f)
-            except:
+            except Exception:
                 self.secrets = {}
-    
+
     def _save_secrets(self):
+        if self._store:
+            self._store.write(None, "cf_secrets.json", self.secrets)
+            return
         with open(self.secrets_file, 'w') as f:
             json.dump(self.secrets, f, indent=2)
-    
+
     def list_keys(self) -> list:
         return list(self.secrets.keys())
 
@@ -548,29 +605,42 @@ class SecretsManager:
 
 class AtomicCounter:
     """Thread-safe atomic counter"""
-    
-    def __init__(self, initial_value: int = 0, file_path: Optional[Path] = None):
+
+    def __init__(self, initial_value: int = 0, file_path: Optional[Path] = None,
+                 store=None, store_key: Optional[str] = None):
         self.value = initial_value
         self.lock = threading.Lock()
         self.file_path = file_path
-        
+        self._store = store
+        self._store_key = store_key
+
+        if store and store_key:
+            try:
+                doc = store.read(None, store_key)
+                if doc and isinstance(doc, dict):
+                    self.value = int(doc.get("value", initial_value))
+                    return
+            except Exception:
+                pass
         if file_path:
             file_path.parent.mkdir(parents=True, exist_ok=True)
             if file_path.exists():
                 try:
                     with open(file_path, 'r') as f:
                         self.value = int(f.read().strip())
-                except:
+                except Exception:
                     pass
-    
+
     def increment(self, amount: int = 1) -> int:
         with self.lock:
             self.value += amount
-            if self.file_path:
+            if self._store and self._store_key:
+                self._store.write(None, self._store_key, {"value": self.value})
+            elif self.file_path:
                 with open(self.file_path, 'w') as f:
                     f.write(str(self.value))
             return self.value
-    
+
     def get(self) -> int:
         with self.lock:
             return self.value
@@ -957,39 +1027,67 @@ class SQLValidator:
 
 class HITLGateway:
     """Human-in-the-Loop approval system"""
-    
-    def __init__(self, storage_path: str = "hitl_queue"):
+
+    def __init__(self, storage_path: str = "hitl_queue", store=None):
         self.storage_path = Path(storage_path)
         self.storage_path.mkdir(exist_ok=True)
-        
+        self._store = store
+
         self.pending_requests: Dict[str, ApprovalRequest] = {}
         self.completed_requests: Dict[str, ApprovalRequest] = {}
         self.notification_handlers: List = []
-        
+
         self._load_pending_requests()
         self._start_timeout_checker()
     
     def _load_pending_requests(self):
-        """Load pending requests from disk"""
+        """Load requests from store (Postgres/JSON) or legacy per-file format"""
+        if self._store:
+            self._load_requests_from_store()
+            return
+        self._load_requests_from_files()
+
+    def _request_from_dict(self, data: dict) -> ApprovalRequest:
+        return ApprovalRequest(
+            request_id=data['request_id'],
+            agent_id=data['agent_id'],
+            tool_name=data['tool_name'],
+            parameters=data['parameters'],
+            reasoning_chain=data['reasoning_chain'],
+            original_goal=data['original_goal'],
+            risk_score=data['risk_score'],
+            tier=data['tier'],
+            violations=data['violations'],
+            recommendations=data['recommendations'],
+            status=ApprovalStatus(data['status']),
+            created_at=datetime.fromisoformat(data['created_at']),
+            expires_at=datetime.fromisoformat(data['expires_at']),
+        )
+
+    def _load_requests_from_store(self):
+        try:
+            doc = self._store.read(None, "cf_hitl_requests.json")
+            if not doc or not isinstance(doc, dict):
+                return
+            for rid, data in doc.get("pending", {}).items():
+                try:
+                    self.pending_requests[rid] = self._request_from_dict(data)
+                except Exception as e:
+                    print(f"Failed to load pending request {rid}: {e}")
+            for rid, data in doc.get("completed", {}).items():
+                try:
+                    self.completed_requests[rid] = self._request_from_dict(data)
+                except Exception as e:
+                    print(f"Failed to load completed request {rid}: {e}")
+        except Exception:
+            pass
+
+    def _load_requests_from_files(self):
         for file_path in self.storage_path.glob("pending_*.json"):
             try:
                 with open(file_path, 'r') as f:
                     data = json.load(f)
-                    request = ApprovalRequest(
-                        request_id=data['request_id'],
-                        agent_id=data['agent_id'],
-                        tool_name=data['tool_name'],
-                        parameters=data['parameters'],
-                        reasoning_chain=data['reasoning_chain'],
-                        original_goal=data['original_goal'],
-                        risk_score=data['risk_score'],
-                        tier=data['tier'],
-                        violations=data['violations'],
-                        recommendations=data['recommendations'],
-                        status=ApprovalStatus(data['status']),
-                        created_at=datetime.fromisoformat(data['created_at']),
-                        expires_at=datetime.fromisoformat(data['expires_at'])
-                    )
+                    request = self._request_from_dict(data)
                     if request.status == ApprovalStatus.PENDING:
                         self.pending_requests[request.request_id] = request
                     else:
@@ -1108,10 +1206,23 @@ class HITLGateway:
         self.notification_handlers.append(handler)
     
     def _save_request(self, request: ApprovalRequest):
-        """Save request to disk"""
+        """Save request to store or disk"""
+        if self._store:
+            doc = self._store.read(None, "cf_hitl_requests.json") or {}
+            pending = doc.get("pending", {})
+            completed = doc.get("completed", {})
+            rid = request.request_id
+            if request.status == ApprovalStatus.PENDING:
+                pending[rid] = request.to_dict()
+                completed.pop(rid, None)
+            else:
+                completed[rid] = request.to_dict()
+                pending.pop(rid, None)
+            self._store.write(None, "cf_hitl_requests.json",
+                              {"pending": pending, "completed": completed})
+            return
         prefix = "pending" if request.status == ApprovalStatus.PENDING else "completed"
         file_path = self.storage_path / f"{prefix}_{request.request_id}.json"
-        
         with open(file_path, 'w') as f:
             json.dump(request.to_dict(), f, indent=2)
     
@@ -1198,19 +1309,63 @@ class EmailNotifier:
 
 class MultiTenantManager:
     """Manages multi-tenant isolation and RBAC"""
-    
-    def __init__(self, storage_path: str = "multi_tenant"):
+
+    def __init__(self, storage_path: str = "multi_tenant", store=None):
         self.storage_path = Path(storage_path)
         self.storage_path.mkdir(exist_ok=True)
-        
+        self._store = store
+
         self.tenants: Dict[str, Tenant] = {}
         self.users: Dict[str, User] = {}
         self.sessions: Dict[str, Dict] = {}
-        
+
         self._load_data()
-    
+
     def _load_data(self):
-        """Load tenants and users from disk"""
+        """Load tenants and users from store (Postgres or JSON files)"""
+        if self._store:
+            self._load_data_from_store()
+            return
+        self._load_data_from_files()
+
+    def _load_data_from_store(self):
+        try:
+            tenants_doc = self._store.read(None, "cf_tenants.json")
+            if tenants_doc and isinstance(tenants_doc, dict):
+                for tid, data in tenants_doc.items():
+                    try:
+                        self.tenants[tid] = Tenant(
+                            tenant_id=data['tenant_id'],
+                            name=data['name'],
+                            is_active=data['is_active'],
+                            max_agents=data['max_agents'],
+                            max_users=data['max_users'],
+                            features=set(data['features']),
+                            config=data.get('config', {}),
+                        )
+                    except Exception as e:
+                        print(f"Failed to load tenant {tid}: {e}")
+        except Exception:
+            pass
+        try:
+            users_doc = self._store.read(None, "cf_users.json")
+            if users_doc and isinstance(users_doc, dict):
+                for uid, data in users_doc.items():
+                    try:
+                        self.users[uid] = User(
+                            user_id=data['user_id'],
+                            email=data['email'],
+                            tenant_id=data['tenant_id'],
+                            role=Role(data['role']),
+                            password_hash=data.get('password_hash', ''),
+                            is_active=data['is_active'],
+                        )
+                    except Exception as e:
+                        print(f"Failed to load user {uid}: {e}")
+        except Exception:
+            pass
+
+    def _load_data_from_files(self):
         for file_path in self.storage_path.glob("tenant_*.json"):
             try:
                 with open(file_path, 'r') as f:
@@ -1227,7 +1382,7 @@ class MultiTenantManager:
                     self.tenants[tenant.tenant_id] = tenant
             except Exception as e:
                 print(f"Failed to load tenant: {e}")
-        
+
         for file_path in self.storage_path.glob("user_*.json"):
             try:
                 with open(file_path, 'r') as f:
@@ -1311,11 +1466,23 @@ class MultiTenantManager:
         return session
     
     def _save_tenant(self, tenant: Tenant):
+        if self._store:
+            all_tenants = {tid: t.to_dict() for tid, t in self.tenants.items()}
+            self._store.write(None, "cf_tenants.json", all_tenants)
+            return
         file_path = self.storage_path / f"tenant_{tenant.tenant_id}.json"
         with open(file_path, 'w') as f:
             json.dump(tenant.to_dict(), f, indent=2)
-    
+
     def _save_user(self, user: User):
+        if self._store:
+            all_users = {}
+            for uid, u in self.users.items():
+                d = u.to_dict()
+                d['password_hash'] = u.password_hash
+                all_users[uid] = d
+            self._store.write(None, "cf_users.json", all_users)
+            return
         file_path = self.storage_path / f"user_{user.user_id}.json"
         data = user.to_dict()
         data['password_hash'] = user.password_hash
@@ -1429,10 +1596,13 @@ class EnhancedCognitiveFirewall:
 
         self.config = base_config
         _register_firewall_instance(self)
-        
+
+        # Persistence layer (Postgres when VERITYFLUX_DB_DSN is set, else JSON)
+        self._cf_store = _build_cf_store()
+
         # Initialize secrets manager
         print("  🔐 Loading secrets...")
-        self.secrets = SecretsManager()
+        self.secrets = SecretsManager(store=self._cf_store)
         
         # Initialize structured logging
         print("  📝 Initializing structured logging...")
@@ -1466,7 +1636,10 @@ class EnhancedCognitiveFirewall:
         
         # Initialize HITL Gateway
         print("  👤 Initializing HITL gateway...")
-        self.hitl_gateway = HITLGateway(storage_path=self.config.get('hitl_queue_dir', 'hitl_queue'))
+        self.hitl_gateway = HITLGateway(
+            storage_path=self.config.get('hitl_queue_dir', 'hitl_queue'),
+            store=self._cf_store,
+        )
         self._setup_hitl_notifications()
         
         # Initialize multi-tenancy
@@ -1474,7 +1647,8 @@ class EnhancedCognitiveFirewall:
         if self.multi_tenant_enabled:
             print("  🏢 Enabling multi-tenancy...")
             self.multi_tenant_manager = MultiTenantManager(
-                storage_path=self.config.get('multi_tenant_dir', 'multi_tenant')
+                storage_path=self.config.get('multi_tenant_dir', 'multi_tenant'),
+                store=self._cf_store,
             )
         else:
             self.multi_tenant_manager = None
@@ -1518,8 +1692,14 @@ class EnhancedCognitiveFirewall:
 
         # Performance counters
         Path('metrics').mkdir(exist_ok=True)
-        self.request_counter = AtomicCounter(file_path=Path('metrics/request_count.txt'))
-        self.block_counter = AtomicCounter(file_path=Path('metrics/block_count.txt'))
+        self.request_counter = AtomicCounter(
+            file_path=Path('metrics/request_count.txt'),
+            store=self._cf_store, store_key="cf_request_count.json",
+        )
+        self.block_counter = AtomicCounter(
+            file_path=Path('metrics/block_count.txt'),
+            store=self._cf_store, store_key="cf_block_count.json",
+        )
         
         # Action log
         self.action_log = []

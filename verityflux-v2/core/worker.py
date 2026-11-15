@@ -546,8 +546,9 @@ async def main():
     logger.info("VerityFlux - Background Worker")
     logger.info("=" * 60)
     
-    # Create queue
-    queue = LocalTaskQueue()
+    # Create queue (Postgres when VERITYFLUX_DB_DSN is set, else file-based)
+    from core.task_queue_store import build_task_queue
+    queue = build_task_queue()
     
     # Create worker
     concurrency = int(os.getenv("WORKER_CONCURRENCY", "4"))

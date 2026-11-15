@@ -17,7 +17,15 @@ from typing import Dict, Any, Optional, Iterable
 class AuditChainLogger:
     """Tamper-evident audit logger with hash chaining."""
 
-    def __init__(self, log_path: Optional[str] = None):
+    def __init__(self, log_path: Optional[str] = None, store=None):
+        if store is None:
+            try:
+                from tessera.audit_chain_store import build_audit_chain_store
+                store = build_audit_chain_store()
+            except Exception:
+                pass
+        self._store = store
+
         if log_path is None:
             log_path = str(Path(__file__).resolve().parents[1] / "logs" / "audit_chain.jsonl")
         path_obj = Path(log_path)
@@ -31,7 +39,12 @@ class AuditChainLogger:
             self.apply_retention(retention_days)
 
     def _load_last_hash(self) -> str:
-        """Read the last entry hash from the log file, if present."""
+        """Read the last entry hash from the store or log file."""
+        if self._store:
+            try:
+                return self._store.last_hash()
+            except Exception:
+                return "0" * 64
         if not os.path.exists(self.log_path):
             return "0" * 64
         try:
@@ -79,6 +92,14 @@ class AuditChainLogger:
         source_ip: Optional[str] = None
     ) -> Dict[str, Any]:
         """Append an audit event with hash chaining."""
+        if self._store:
+            entry = self._store.append(
+                event_type=event_type, agent_id=agent_id, status=status,
+                details=details, severity=severity, source_ip=source_ip,
+            )
+            self._last_hash = entry["hash"]
+            return entry
+
         entry = {
             "timestamp": datetime.utcnow().isoformat() + "Z",
             "event_type": event_type,
@@ -100,6 +121,9 @@ class AuditChainLogger:
 
     def iter_events(self) -> Iterable[Dict[str, Any]]:
         """Yield all audit events in order."""
+        if self._store:
+            yield from self._store.iter_events()
+            return
         if not os.path.exists(self.log_path):
             return
         with open(self.log_path, "r", encoding="utf-8") as f:
@@ -110,6 +134,8 @@ class AuditChainLogger:
 
     def verify_chain(self) -> bool:
         """Verify the integrity of the audit chain."""
+        if self._store:
+            return self._store.verify_chain()
         prev_hash = "0" * 64
         for entry in self.iter_events():
             entry_copy = dict(entry)
@@ -126,6 +152,8 @@ class AuditChainLogger:
         """Prune audit entries older than cutoff. Returns number removed."""
         if not cutoff:
             return 0
+        if self._store:
+            return self._store.prune_older_than(cutoff)
         kept: list[Dict[str, Any]] = []
         removed = 0
         for entry in self.iter_events():
