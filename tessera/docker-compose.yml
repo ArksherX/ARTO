@@ -46,10 +46,8 @@ services:
     container_name: tessera-api
     environment:
       TESSERA_SECRET_KEY: ${TESSERA_SECRET_KEY}
-      POSTGRES_HOST: postgres
-      POSTGRES_DB: tessera_iam
-      POSTGRES_USER: tessera
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      TESSERA_DB_DSN: postgresql://tessera:${POSTGRES_PASSWORD:-changeme}@postgres:5432/tessera_iam
+      TESSERA_REGISTRY_STRICT: "true"
       REDIS_HOST: redis
       REDIS_PORT: 6379
     ports:

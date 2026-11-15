@@ -21,7 +21,8 @@ services:
       - API_PORT=8000
       - API_WORKERS=4
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-change-me-in-production}
-      - DATABASE_URL=postgresql://verityflux:${DB_PASSWORD:-verityflux}@postgres:5432/verityflux
+      - VERITYFLUX_DB_DSN=postgresql://verityflux:${DB_PASSWORD:-verityflux}@postgres:5432/verityflux
+      - VERITYFLUX_STORE_STRICT=true
       - REDIS_URL=redis://redis:6379/0
       - HITL_DEFAULT_TIMEOUT_MINUTES=30
       - HITL_AUTO_APPROVE_BELOW_RISK=30
@@ -29,7 +30,6 @@ services:
       - LICENSE_MODE=air_gapped
       - LICENSE_KEY=${LICENSE_KEY:-}
     volumes:
-      - verityflux-data:/app/data
       - verityflux-logs:/app/logs
       - ./updates:/app/data/updates:ro
     depends_on:
@@ -90,11 +90,10 @@ services:
     environment:
       - ENVIRONMENT=production
       - DEPLOYMENT_MODE=air_gapped
-      - DATABASE_URL=postgresql://verityflux:${DB_PASSWORD:-verityflux}@postgres:5432/verityflux
+      - VERITYFLUX_DB_DSN=postgresql://verityflux:${DB_PASSWORD:-verityflux}@postgres:5432/verityflux
+      - VERITYFLUX_STORE_STRICT=true
       - REDIS_URL=redis://redis:6379/0
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-change-me-in-production}
-    volumes:
-      - verityflux-data:/app/data
     depends_on:
       - api
     networks:

@@ -42,7 +42,7 @@ services:
       redis:
         condition: service_healthy
     environment:
-      - DB_DSN=postgresql://vestigia:${DB_PASSWORD}@vestigia-db:5432/vestigia
+      - VESTIGIA_DB_DSN=postgresql://vestigia:${DB_PASSWORD}@vestigia-db:5432/vestigia
       - VESTIGIA_API_KEY=${VESTIGIA_API_KEY}
       - VESTIGIA_SECRET_SALT=${VESTIGIA_SECRET_SALT}
       - REDIS_URL=redis://redis:6379/0
@@ -66,7 +66,7 @@ services:
     depends_on:
       - vestigia-api
     environment:
-      - DB_DSN=postgresql://vestigia:${DB_PASSWORD}@vestigia-db:5432/vestigia
+      - VESTIGIA_DB_DSN=postgresql://vestigia:${DB_PASSWORD}@vestigia-db:5432/vestigia
       - VESTIGIA_API_KEY=${VESTIGIA_API_KEY}
       - VESTIGIA_SECRET_SALT=${VESTIGIA_SECRET_SALT}
       - REDIS_URL=redis://redis:6379/0
@@ -109,7 +109,7 @@ services:
       - vestigia-db
       - vestigia-api
     environment:
-      - DB_DSN=postgresql://vestigia:${DB_PASSWORD}@vestigia-db:5432/vestigia
+      - VESTIGIA_DB_DSN=postgresql://vestigia:${DB_PASSWORD}@vestigia-db:5432/vestigia
       - VESTIGIA_API_KEY=${VESTIGIA_API_KEY}
       - REDIS_URL=redis://redis:6379/0
       - VESTIGIA_MODE=production
@@ -268,7 +268,7 @@ services:
       redis:
         condition: service_healthy
     environment:
-      - DB_DSN=postgresql://vestigia:${DB_PASSWORD}@vestigia-db:5432/vestigia
+      - VESTIGIA_DB_DSN=postgresql://vestigia:${DB_PASSWORD}@vestigia-db:5432/vestigia
       - REDIS_URL=redis://redis:6379/0
       - VESTIGIA_API_KEY=${VESTIGIA_API_KEY}
       - VESTIGIA_MODE=production
@@ -297,7 +297,7 @@ services:
       vestigia-db:
         condition: service_healthy
     environment:
-      - DB_DSN=postgresql://vestigia:${DB_PASSWORD}@vestigia-db:5432/vestigia
+      - VESTIGIA_DB_DSN=postgresql://vestigia:${DB_PASSWORD}@vestigia-db:5432/vestigia
       - PGPASSWORD=${DB_PASSWORD}
     volumes:
       - ./backups:/app/backups
