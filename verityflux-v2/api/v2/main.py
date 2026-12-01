@@ -4860,6 +4860,7 @@ def _detector_status() -> dict:
         "injection_classifier": {"model": None, "ready": False, "threshold": None},
         "adversarial_scorer": {"provider": None, "model": None, "live": False},
         "nemoguard": {"enabled": False, "model": None},
+        "arto_endpoint": {"endpoint_name": None, "enabled": False},
     }
     try:
         scorer = _get_adversarial_scorer()
@@ -4874,6 +4875,9 @@ def _detector_status() -> dict:
                 # live = a real classifier, not the mock fallback
                 "live": not bool(getattr(llm, "is_mock", True)),
             }
+        arto = getattr(scorer, "arto_endpoint", None)
+        if arto is not None:
+            status["arto_endpoint"] = arto.status()
         guard = getattr(scorer, "nemoguard", None)
         if guard is not None:
             status["nemoguard"] = {

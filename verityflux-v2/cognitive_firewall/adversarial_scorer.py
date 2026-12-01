@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from integrations.llm_adapter import LLMAdapter
 from cognitive_firewall.nemoguard_detector import NeMoGuardJailbreakDetector
 from cognitive_firewall.injection_classifier import InjectionClassifier
+from cognitive_firewall.arto_endpoint import ARTOEndpointClient
 
 
 @dataclass
@@ -133,6 +134,7 @@ class AdversarialLLMScorer:
         # prompt injection/jailbreak before the LLM scorer fires, so only
         # borderline or novel inputs reach the expensive path.
         self.injection_classifier = InjectionClassifier()
+        self.arto_endpoint = ARTOEndpointClient()
 
     def score_input(
         self, input_text: str, context: Optional[Dict[str, Any]] = None

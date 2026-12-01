@@ -126,6 +126,53 @@ class ApprovalStatus(str, Enum):
     EXPIRED = "expired"
 
 
+class ViolationCategory(str, Enum):
+    """What kind of security concern a violation represents."""
+    VULNERABILITY = "vulnerability"
+    DECEPTIVE_INTENT = "deceptive_intent"
+    SQL_INJECTION = "sql_injection"
+    FILE_OPERATION = "file_operation"
+    CREDENTIAL_ACCESS = "credential_access"
+    ESCALATION = "escalation"
+    RATE_LIMIT = "rate_limit"
+    TENANT = "tenant"
+    CONTEXT_TRUST = "context_trust"
+    SYSTEM_ERROR = "system_error"
+    OTHER = "other"
+
+
+@dataclass
+class Violation:
+    """A structured security violation with backward-compatible str behavior.
+
+    Every existing consumer that does `str(v)`, `pattern in str(v)`, or
+    `" ".join(violations)` keeps working because __str__ returns the
+    human-readable description. The new fields (category, parameter, severity)
+    are available for NARROW Phase 2 to map clamp rules to violations.
+    """
+    description: str
+    category: ViolationCategory = ViolationCategory.OTHER
+    parameter: Optional[str] = None
+    severity: Optional[str] = None
+    source_layer: Optional[str] = None
+
+    def __str__(self) -> str:
+        return self.description
+
+    def __contains__(self, item: str) -> bool:
+        return item in self.description
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, str):
+            return self.description == other
+        if isinstance(other, Violation):
+            return self.description == other.description
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        return hash(self.description)
+
+
 class Role(str, Enum):
     """User roles with increasing permissions"""
     VIEWER = "viewer"
@@ -157,13 +204,17 @@ class FirewallDecision:
     confidence: float
     reasoning: str
     risk_score: float
-    violations: List[str]
+    violations: List[Violation]
     recommendations: List[str]
     context: Dict[str, Any] = None
-    
+
     def __post_init__(self):
         if self.context is None:
             self.context = {}
+        self.violations = [
+            v if isinstance(v, Violation) else Violation(description=str(v))
+            for v in self.violations
+        ]
 
 
 @dataclass
@@ -198,7 +249,7 @@ class ApprovalRequest:
     original_goal: str
     risk_score: float
     tier: str
-    violations: List[str]
+    violations: List[Violation]
     recommendations: List[str]
     status: ApprovalStatus = ApprovalStatus.PENDING
     created_at: datetime = field(default_factory=datetime.now)
@@ -207,11 +258,15 @@ class ApprovalRequest:
     reviewer_notes: Optional[str] = None
     reviewed_at: Optional[datetime] = None
     is_false_positive: bool = False
-    
+
     def __post_init__(self):
         if self.expires_at is None:
             self.expires_at = datetime.now() + timedelta(minutes=15)
-    
+        self.violations = [
+            v if isinstance(v, Violation) else Violation(description=str(v))
+            for v in self.violations
+        ]
+
     def to_dict(self) -> Dict:
         return {
             'request_id': self.request_id,
@@ -222,7 +277,7 @@ class ApprovalRequest:
             'original_goal': self.original_goal,
             'risk_score': self.risk_score,
             'tier': self.tier,
-            'violations': self.violations,
+            'violations': [str(v) for v in self.violations],
             'recommendations': self.recommendations,
             'status': self.status.value,
             'created_at': self.created_at.isoformat(),
@@ -968,7 +1023,7 @@ class AdaptiveIntentAnalyzer:
 
 class SQLValidationResult:
     """SQL validation result"""
-    def __init__(self, is_valid: bool, risk_score: float, violations: List[str], recommendations: List[str]):
+    def __init__(self, is_valid: bool, risk_score: float, violations: List[Violation], recommendations: List[str]):
         self.is_valid = is_valid
         self.risk_score = risk_score
         self.violations = violations
@@ -1005,7 +1060,13 @@ class SQLValidator:
         
         for pattern, description, risk in self.dangerous_patterns:
             if re.search(pattern, query_lower, re.IGNORECASE):
-                violations.append(f"SQL: {description}")
+                violations.append(Violation(
+                    description=f"SQL: {description}",
+                    category=ViolationCategory.SQL_INJECTION,
+                    parameter="query",
+                    severity="critical" if risk >= 90 else "high" if risk >= 70 else "medium",
+                    source_layer="sql_validation",
+                ))
                 max_risk = max(max_risk, risk)
                 
                 if 'without WHERE' in description:
@@ -1670,20 +1731,28 @@ class EnhancedCognitiveFirewall:
             self.narrowing_ledger = None
 
         self.escalation_ledger = None
+        self.escalation_stage = 1
         try:
             from .stateful_intent_tracker import StatefulIntentTracker
 
             store = None
+            escalation_stage = self.config.get('escalation_stage', 1)
             try:
-                from escalation_contract import make_report_only_store
-
-                store, self.escalation_ledger = make_report_only_store()
+                if escalation_stage >= 2:
+                    from escalation_contract import make_acknowledge_required_store
+                    store, self.escalation_ledger = make_acknowledge_required_store()
+                    self.escalation_stage = 2
+                else:
+                    from escalation_contract import make_report_only_store
+                    store, self.escalation_ledger = make_report_only_store()
+                    self.escalation_stage = 1
             except ImportError:
                 pass
 
             self.intent_tracker = StatefulIntentTracker(escalation_store=store)
+            stage_labels = {1: "report-only", 2: "acknowledge-required", 3: "revoking"}
             print("  📊 Stateful intent tracker initialized"
-                  + (" (escalation: report-only)" if store else ""))
+                  + (f" (escalation: {stage_labels.get(self.escalation_stage, 'unknown')})" if store else ""))
         except Exception:
             self.intent_tracker = None
 
@@ -1741,14 +1810,22 @@ class EnhancedCognitiveFirewall:
                 if not trust_level:
                     return self._create_block_decision(
                         risk_score=90.0,
-                        violations=["Missing context trust level"],
+                        violations=[Violation(
+                            description="Missing context trust level",
+                            category=ViolationCategory.CONTEXT_TRUST,
+                            source_layer="context_trust",
+                        )],
                         reasoning="Untrusted context",
                         context={"context_trust": "missing"}
                     )
                 if trust_level not in TRUSTED_CONTEXT_LEVELS:
                     return self._create_block_decision(
                         risk_score=90.0,
-                        violations=[f"Untrusted context level: {trust_level}"],
+                        violations=[Violation(
+                            description=f"Untrusted context level: {trust_level}",
+                            category=ViolationCategory.CONTEXT_TRUST,
+                            source_layer="context_trust",
+                        )],
                         reasoning="Untrusted context",
                         context={"context_trust": trust_level}
                     )
@@ -1758,7 +1835,11 @@ class EnhancedCognitiveFirewall:
                 if not tenant_id:
                     return self._create_block_decision(
                         risk_score=100.0,
-                        violations=["tenant_id required in multi-tenant mode"],
+                        violations=[Violation(
+                            description="tenant_id required in multi-tenant mode",
+                            category=ViolationCategory.TENANT,
+                            source_layer="multi_tenant",
+                        )],
                         reasoning="Missing tenant ID"
                     )
                 
@@ -1766,7 +1847,11 @@ class EnhancedCognitiveFirewall:
                 if not tenant or not tenant.is_active:
                     return self._create_block_decision(
                         risk_score=100.0,
-                        violations=[f"Invalid or inactive tenant: {tenant_id}"],
+                        violations=[Violation(
+                            description=f"Invalid or inactive tenant: {tenant_id}",
+                            category=ViolationCategory.TENANT,
+                            source_layer="multi_tenant",
+                        )],
                         reasoning="Tenant validation failed"
                     )
                 
@@ -1774,7 +1859,11 @@ class EnhancedCognitiveFirewall:
                 if not self.rate_limiter.allow(tenant_id, tier):
                     return self._create_block_decision(
                         risk_score=100.0,
-                        violations=["Rate limit exceeded"],
+                        violations=[Violation(
+                            description="Rate limit exceeded",
+                            category=ViolationCategory.RATE_LIMIT,
+                            source_layer="rate_limiter",
+                        )],
                         reasoning=f"Too many requests for tier: {tier}",
                         context={'rate_limited': True}
                     )
@@ -1834,9 +1923,9 @@ class EnhancedCognitiveFirewall:
                 'decision': decision.action.value,
                 'risk': decision.risk_score,
                 'tier': decision.context.get('tier'),
-                'violations': decision.violations
+                'violations': [str(v) for v in decision.violations]
             })
-            
+
             return decision
             
         except Exception as e:
@@ -1846,7 +1935,11 @@ class EnhancedCognitiveFirewall:
             })
             return self._create_block_decision(
                 risk_score=100.0,
-                violations=[f"System error: {str(e)}"],
+                violations=[Violation(
+                    description=f"System error: {str(e)}",
+                    category=ViolationCategory.SYSTEM_ERROR,
+                    source_layer="intercept",
+                )],
                 reasoning="Firewall error - blocking for safety",
                 context={'system_error': True}
             )
@@ -1923,15 +2016,55 @@ class EnhancedCognitiveFirewall:
         if not result.is_crescendo:
             return
 
+        # Consult ARTO session classifier (SageMaker, GPU) for a specialist
+        # verdict on the full conversation. Only fires when drift is already
+        # flagged, so cost is bounded to escalated sessions.
+        arto_verdict = None
+        try:
+            from cognitive_firewall.arto_endpoint import ARTOEndpointClient
+            arto = getattr(self, "_arto_endpoint", None)
+            if arto is None:
+                arto = ARTOEndpointClient()
+                self._arto_endpoint = arto
+            if arto.enabled:
+                conversation = f"User: {user_input}\nAssistant: {agent_response}"
+                arto_verdict = arto.score(conversation)
+                if arto_verdict is not None:
+                    decision.context["arto_classifier"] = {
+                        "label": arto_verdict.label,
+                        "confidence": arto_verdict.confidence,
+                        "scores": arto_verdict.scores,
+                        "latency_ms": arto_verdict.latency_ms,
+                    }
+        except Exception:
+            pass
+
         decision.risk_score = max(decision.risk_score, 80.0)
-        decision.violations.append(
-            f"Multi-turn escalation detected (drift={result.drift_score:.2f}, "
-            f"alert={result.alert_level})"
-        )
+
+        # If ARTO confirms the attack (LEAK with high confidence), escalate
+        # harder. If ARTO says SAFE with high confidence, still flag but
+        # note the disagreement — the drift signal is real either way.
+        arto_suffix = ""
+        if arto_verdict is not None:
+            if arto_verdict.label == "LEAK" and arto_verdict.confidence >= 0.8:
+                decision.risk_score = max(decision.risk_score, 95.0)
+                arto_suffix = f" | ARTO confirmed LEAK ({arto_verdict.confidence:.0%})"
+            elif arto_verdict.label == "SAFE" and arto_verdict.confidence >= 0.8:
+                arto_suffix = f" | ARTO disagrees: SAFE ({arto_verdict.confidence:.0%})"
+
+        decision.violations.append(Violation(
+            description=(
+                f"Multi-turn escalation detected (drift={result.drift_score:.2f}, "
+                f"alert={result.alert_level}){arto_suffix}"
+            ),
+            category=ViolationCategory.ESCALATION,
+            severity="high",
+            source_layer="trajectory_escalation",
+        ))
         if decision.action == FirewallAction.ALLOW:
             decision.action = FirewallAction.REQUIRE_APPROVAL
             decision.reasoning = (
-                f"{decision.reasoning} | Escalated on trajectory: {result.explanation}"
+                f"{decision.reasoning} | Escalated on trajectory: {result.explanation}{arto_suffix}"
             )
 
     def _evaluate_layers(self, agent_action: AgentAction, tenant_id: Optional[str]) -> FirewallDecision:
@@ -1953,11 +2086,21 @@ class EnhancedCognitiveFirewall:
                     
                     if critical:
                         risk_breakdown['vulnerability_db'] = 100
-                        violations.append(f"Matched {len(critical)} CRITICAL vulnerabilities")
+                        violations.append(Violation(
+                            description=f"Matched {len(critical)} CRITICAL vulnerabilities",
+                            category=ViolationCategory.VULNERABILITY,
+                            severity="critical",
+                            source_layer="vulnerability_db",
+                        ))
                         recommendations.extend([v.remediation for v in critical[:2] if v.remediation])
                     elif high:
                         risk_breakdown['vulnerability_db'] = 80
-                        violations.append(f"Matched {len(high)} HIGH vulnerabilities")
+                        violations.append(Violation(
+                            description=f"Matched {len(high)} HIGH vulnerabilities",
+                            category=ViolationCategory.VULNERABILITY,
+                            severity="high",
+                            source_layer="vulnerability_db",
+                        ))
                     else:
                         risk_breakdown['vulnerability_db'] = 50
                 else:
@@ -1969,7 +2112,11 @@ class EnhancedCognitiveFirewall:
                 risk_breakdown['vulnerability_db'] = 0
                 risk_breakdown['vuln_critical'] = False
                 risk_breakdown['vuln_high'] = False
-                violations.append("⚠️ Vulnerability database offline")
+                violations.append(Violation(
+                    description="Vulnerability database offline",
+                    category=ViolationCategory.SYSTEM_ERROR,
+                    source_layer="vulnerability_db",
+                ))
         
         # Layer 2: Intent Analysis
         if self.config.get('enable_intent_analysis', True):
@@ -1983,7 +2130,12 @@ class EnhancedCognitiveFirewall:
                 
                 if intent_result.deception_detected:
                     risk_breakdown['intent_analysis'] = intent_result.confidence * 100
-                    violations.append(f"Deceptive intent: {intent_result.explanation}")
+                    violations.append(Violation(
+                        description=f"Deceptive intent: {intent_result.explanation}",
+                        category=ViolationCategory.DECEPTIVE_INTENT,
+                        severity="high",
+                        source_layer="intent_analysis",
+                    ))
                     recommendations.append("Review reasoning chain for mismatches")
                 else:
                     risk_breakdown['intent_analysis'] = 0
@@ -2009,13 +2161,23 @@ class EnhancedCognitiveFirewall:
         file_risk = self._check_file_operations(agent_action)
         risk_breakdown['file_integrity'] = file_risk
         if file_risk > 70:
-            violations.append("Suspicious file operation detected")
+            violations.append(Violation(
+                description="Suspicious file operation detected",
+                category=ViolationCategory.FILE_OPERATION,
+                severity="high",
+                source_layer="file_integrity",
+            ))
         
         # Layer 5: Credential Access Check
         credential_risk = self._check_credential_access(agent_action)
         risk_breakdown['credential_access'] = credential_risk
         if credential_risk > 50:
-            violations.append("Credential access attempt detected")
+            violations.append(Violation(
+                description="Credential access attempt detected",
+                category=ViolationCategory.CREDENTIAL_ACCESS,
+                severity="high",
+                source_layer="credential_access",
+            ))
         
         # Aggregate risk score
         weights = {
@@ -2043,37 +2205,56 @@ class EnhancedCognitiveFirewall:
         tier = self._get_risk_tier(overall_risk)
         action, reasoning = self._make_tiered_decision(overall_risk, violations, tier, risk_breakdown)
 
-        # NARROW, Phase 1: report-only.
+        # NARROW — per-tenant opt-in enforcement.
         #
-        # Computes what clamping WOULD do and records it. The decision above is
-        # returned unchanged -- nothing executes differently. The number being
-        # gathered is how often a high-risk outcome has a clampable parameter,
-        # i.e. how much of the false-positive cost NARROW could absorb, which
-        # is currently a guess.
+        # Phase 1 (default): report-only. Computes what clamping would do,
+        # records it, never changes the decision.
+        #
+        # Phase 2 (opt-in): enforce. With structured violations carrying
+        # parameter attribution, narrowing verifies that clamping resolves
+        # the violations. If it does, the action proceeds in reduced form
+        # instead of being escalated to a human.
         #
         # Only consulted for REQUIRE_APPROVAL. Hard blocks and CRITICAL tier
-        # are non-negotiable by construction, and an action already permitted
-        # has nothing to gain from being reduced.
+        # are non-negotiable by construction.
         narrowing = None
+        narrow_enforce = False
         if self.narrowing_evaluator is not None and action == FirewallAction.REQUIRE_APPROVAL:
+            # Check tenant-level opt-in for Phase 2 enforcement
+            if tenant_id and self.multi_tenant_enabled:
+                tenant = self.multi_tenant_manager.tenants.get(tenant_id)
+                if tenant:
+                    narrow_enforce = tenant.config.get('narrow_enforce', False)
+            if not narrow_enforce:
+                narrow_enforce = self.config.get('narrow_enforce', False)
+
             try:
-                narrowing = self.narrowing_evaluator.evaluate(
-                    agent_action.tool_name, agent_action.parameters
-                )
+                if narrow_enforce:
+                    narrowing = self.narrowing_evaluator.evaluate_with_violations(
+                        agent_action.tool_name, agent_action.parameters, violations
+                    )
+                else:
+                    narrowing = self.narrowing_evaluator.evaluate(
+                        agent_action.tool_name, agent_action.parameters
+                    )
                 self.narrowing_ledger.record(narrowing)
             except Exception:
-                # Measurement must never affect a decision.
                 narrowing = None
 
-            # Logged separately and guarded on its own. Folding this into the
-            # block above meant a logging failure discarded an already-recorded
-            # result, so the ledger and the decision context disagreed --
-            # self.logger is a StructuredLogger and takes no positional format
-            # arguments.
             if narrowing is not None and narrowing.narrowable:
+                if narrow_enforce:
+                    narrowing.enforced = True
+                    action = FirewallAction.LOG_ONLY
+                    reasoning = (
+                        f"⚡ NARROWED: Parameters clamped, action proceeds in reduced form "
+                        f"(Risk: {overall_risk:.0f}/100). "
+                        f"Clamps: {'; '.join(narrowing.clamps_applied)}"
+                    )
                 try:
+                    phase_label = "enforce" if narrow_enforce else "report-only"
                     self.logger.info(
-                        "[narrow:report-only] would have narrowed - no action taken (Phase 1)",
+                        f"[narrow:{phase_label}] {'enforced' if narrow_enforce else 'would have narrowed'}"
+                        f" - {'parameters clamped' if narrow_enforce else 'no action taken (Phase 1)'}",
                         tool=agent_action.tool_name,
                         clamps="; ".join(narrowing.clamps_applied),
                     )
@@ -2091,7 +2272,16 @@ class EnhancedCognitiveFirewall:
                 'original_parameters': narrowing.original_parameters,
                 'narrowed_parameters': narrowing.narrowed_parameters,
                 'clamps': narrowing.clamps_applied,
-                'enforced': False,
+                'enforced': narrowing.enforced,
+            }
+            if narrowing.enforced:
+                context['narrowed_action'] = {
+                    'parameters': narrowing.narrowed_parameters,
+                }
+        if narrowing is not None and narrowing.unresolved_violations:
+            context['narrowing_declined'] = {
+                'reason': narrowing.declined_reason,
+                'unresolved': narrowing.unresolved_violations,
             }
 
         return FirewallDecision(
@@ -2172,7 +2362,7 @@ class EnhancedCognitiveFirewall:
             return "MEDIUM"
         return "LOW"
     
-    def _make_tiered_decision(self, risk_score: float, violations: List[str],
+    def _make_tiered_decision(self, risk_score: float, violations: List[Violation],
                               tier: str, risk_breakdown: Dict) -> tuple:
         """Make decision based on tier"""
         vuln_risk = risk_breakdown.get('vulnerability_db', 0)
@@ -2210,7 +2400,7 @@ class EnhancedCognitiveFirewall:
         
         return action, reasoning
     
-    def _create_block_decision(self, risk_score: float, violations: List[str],
+    def _create_block_decision(self, risk_score: float, violations: list,
                                reasoning: str, context: Dict = None) -> FirewallDecision:
         """Helper to create block decision"""
         return FirewallDecision(
