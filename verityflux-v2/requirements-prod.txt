@@ -60,4 +60,4 @@ prometheus-client>=0.19.0
 # Layer 1 of tiered detection: fast prompt-injection filter that runs on
 # CPU with ~1-5ms latency. Only borderline inputs reach the LLM scorer.
 transformers>=4.36.0
-torch>=2.1.0
+# torch CPU-only installed via --extra-index-url in Dockerfile

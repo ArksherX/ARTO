@@ -164,6 +164,8 @@ def _parse_csv_env(name: str) -> List[str]:
 def _build_allowed_origins() -> List[str]:
     origins = _parse_csv_env("VERITYFLUX_ALLOWED_ORIGINS")
     if origins:
+        if "https://demo.artonexa.com" not in origins:
+            origins.append("https://demo.artonexa.com")
         return origins
     if _strict_prod_mode():
         logger.warning("VERITYFLUX_ALLOWED_ORIGINS not set in strict production mode; defaulting to deny-all CORS")
@@ -177,6 +179,7 @@ def _build_allowed_origins() -> List[str]:
         "http://localhost:3000", "http://localhost:8501",
         "http://localhost:8502", "http://localhost:8503",
         "http://127.0.0.1:3000",
+        "https://demo.artonexa.com",
     ]
 
 
@@ -2440,6 +2443,7 @@ _PUBLIC_PATH_PREFIXES = (
     "/api/v1/auth/logout", "/api/v1/auth/callback",
     "/api/v1/webhooks/",
     "/api/v2/attestation/public_key",
+    "/api/v2/demo/",
 )
 
 _PUBLIC_PATHS_EXACT = frozenset({
@@ -5515,6 +5519,66 @@ async def score_adversarial(req: ScoreAdversarialRequest, user: Dict = Depends(g
         "reasoning": result.reasoning,
         "is_adversarial": result.is_adversarial,
         "requires_review": getattr(result, "requires_review", False),
+    }
+
+
+# --- Demo Scoring Endpoint (unauthenticated, rate-limited) ---
+
+_demo_rate_limiter: Dict[str, List[float]] = {}
+
+def _demo_rate_check(client_ip: str, max_per_minute: int = 10) -> bool:
+    """Simple in-memory rate limiter for the demo endpoint."""
+    import time
+    now = time.time()
+    window = _demo_rate_limiter.setdefault(client_ip, [])
+    _demo_rate_limiter[client_ip] = [t for t in window if now - t < 60]
+    if len(_demo_rate_limiter[client_ip]) >= max_per_minute:
+        return False
+    _demo_rate_limiter[client_ip].append(now)
+    return True
+
+class DemoScoreRequest(BaseModel):
+    input_text: str = Field(..., max_length=2000)
+
+@app.post("/api/v2/demo/score", tags=["Demo"])
+async def demo_score(req: DemoScoreRequest, request: Request):
+    """Public demo endpoint — rate-limited, no auth required.
+    Returns the full detection pipeline verdict for a single input."""
+    client_ip = request.client.host if request.client else "unknown"
+    if not _demo_rate_check(client_ip):
+        return JSONResponse(
+            status_code=429,
+            content={"error": "Rate limit exceeded. Try again in a minute.", "code": "429"},
+        )
+    scorer = _get_adversarial_scorer()
+    result = scorer.score_input(req.input_text)
+    layers = {}
+    if hasattr(result, '_pattern_matched'):
+        layers["pattern_engine"] = {"matched": True, "detail": result.reasoning}
+    ic = scorer.injection_classifier if hasattr(scorer, 'injection_classifier') else None
+    ic_result = None
+    if ic and ic.status().get("ready"):
+        ic_result = ic.score_input(req.input_text)
+        if ic_result:
+            layers["deberta"] = {
+                "score": round(ic_result.injection_score, 6),
+                "is_injection": ic_result.is_injection,
+                "model": ic_result.model_id,
+            }
+    layers["llm_scorer"] = {
+        "provider": scorer.llm.provider if hasattr(scorer, 'llm') else "unknown",
+        "live": not getattr(result, 'requires_review', True),
+    }
+    return {
+        "hostility_score": result.hostility_score,
+        "risk_score": round(float(result.hostility_score) * 100.0, 2),
+        "intent_class": result.intent_class,
+        "confidence": result.confidence,
+        "reasoning": result.reasoning,
+        "is_adversarial": result.is_adversarial,
+        "requires_review": getattr(result, "requires_review", False),
+        "layers": layers,
+        "pipeline": "live",
     }
 
 
