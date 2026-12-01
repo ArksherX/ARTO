@@ -16,6 +16,11 @@ from typing import Any, Dict, Iterable, Optional
 
 logger = logging.getLogger("tessera.audit_chain_store")
 
+
+def _sanitize_dsn(dsn: str) -> str:
+    import re
+    return re.sub(r"://([^:]+):[^@]+@", r"://\1:***@", dsn)
+
 _APPEND_LOCK_KEY = 0x54455341  # "TESA" in hex
 
 
@@ -236,6 +241,6 @@ def build_audit_chain_store() -> Optional[PostgresAuditChainStore]:
             ) from exc
         logger.warning(
             "PostgreSQL unavailable (%s) -- audit chain falling back to files: %s",
-            dsn, exc,
+            _sanitize_dsn(dsn), exc,
         )
         return None

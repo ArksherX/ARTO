@@ -12,33 +12,148 @@ Example policy.yaml:
       severity: "critical"
 """
 
+import ast
+import operator
 import yaml
 from typing import Dict, Any, List
 from pathlib import Path
 
+
+_SAFE_STR_METHODS = frozenset({
+    'startswith', 'endswith', 'lower', 'upper', 'strip',
+    'lstrip', 'rstrip', 'replace', 'count', 'find',
+})
+
+_CMP_OPS = {
+    ast.Eq: operator.eq, ast.NotEq: operator.ne,
+    ast.Lt: operator.lt, ast.LtE: operator.le,
+    ast.Gt: operator.gt, ast.GtE: operator.ge,
+    ast.In: lambda a, b: a in b,
+    ast.NotIn: lambda a, b: a not in b,
+    ast.Is: operator.is_, ast.IsNot: operator.is_not,
+}
+
+_BOOL_OPS = {ast.And: all, ast.Or: any}
+_UNARY_OPS = {ast.Not: operator.not_, ast.USub: operator.neg}
+
+
+class _SafeEvaluator(ast.NodeVisitor):
+    """Walk an AST and evaluate it against a context dict.
+
+    Only comparisons, boolean logic, string literals, numbers, and a
+    whitelist of str methods are permitted.  Anything else raises
+    ValueError so a malicious policy condition cannot execute code.
+    """
+
+    def __init__(self, ctx: Dict[str, Any]):
+        self.ctx = ctx
+
+    def visit(self, node: ast.AST) -> Any:
+        method = 'visit_' + node.__class__.__name__
+        visitor = getattr(self, method, None)
+        if visitor is None:
+            raise ValueError(f"Disallowed expression node: {node.__class__.__name__}")
+        return visitor(node)
+
+    def visit_Expression(self, node):
+        return self.visit(node.body)
+
+    def visit_BoolOp(self, node):
+        fn = _BOOL_OPS.get(type(node.op))
+        if fn is None:
+            raise ValueError(f"Disallowed bool op: {node.op}")
+        return fn(self.visit(v) for v in node.values)
+
+    def visit_UnaryOp(self, node):
+        fn = _UNARY_OPS.get(type(node.op))
+        if fn is None:
+            raise ValueError(f"Disallowed unary op: {node.op}")
+        return fn(self.visit(node.operand))
+
+    def visit_Compare(self, node):
+        left = self.visit(node.left)
+        for op_node, comparator in zip(node.ops, node.comparators):
+            fn = _CMP_OPS.get(type(op_node))
+            if fn is None:
+                raise ValueError(f"Disallowed comparison: {op_node}")
+            right = self.visit(comparator)
+            if not fn(left, right):
+                return False
+            left = right
+        return True
+
+    def visit_Call(self, node):
+        if not isinstance(node.func, ast.Attribute):
+            raise ValueError("Only method calls on context variables are allowed")
+        obj = self.visit(node.func.value)
+        method_name = node.func.attr
+        if not isinstance(obj, str) or method_name not in _SAFE_STR_METHODS:
+            raise ValueError(f"Disallowed method: {method_name}")
+        args = [self.visit(a) for a in node.args]
+        return getattr(obj, method_name)(*args)
+
+    def visit_Attribute(self, node):
+        obj = self.visit(node.value)
+        if isinstance(obj, dict):
+            return obj.get(node.attr)
+        raise ValueError(f"Attribute access on non-dict: {type(obj).__name__}")
+
+    def visit_Name(self, node):
+        if node.id == 'True':
+            return True
+        if node.id == 'False':
+            return False
+        if node.id == 'None':
+            return None
+        if node.id in self.ctx:
+            return self.ctx[node.id]
+        raise ValueError(f"Unknown variable: {node.id}")
+
+    def visit_Constant(self, node):
+        if isinstance(node.value, (str, int, float, bool, type(None))):
+            return node.value
+        raise ValueError(f"Disallowed constant type: {type(node.value).__name__}")
+
+    visit_Str = visit_Constant
+    visit_Num = visit_Constant
+    visit_NameConstant = visit_Constant
+
+    def visit_List(self, node):
+        return [self.visit(el) for el in node.elts]
+
+    def visit_Tuple(self, node):
+        return tuple(self.visit(el) for el in node.elts)
+
+
+def _safe_eval(condition: str, context: Dict[str, Any]) -> bool:
+    """Evaluate a policy condition without eval().
+
+    Parses the condition as a Python expression and walks the AST,
+    only permitting comparisons, boolean logic, literals, context
+    variable lookups, and a whitelist of str methods.
+    """
+    condition = condition.replace(" AND ", " and ").replace(" OR ", " or ").replace(" NOT ", " not ")
+    tree = ast.parse(condition, mode='eval')
+    return bool(_SafeEvaluator(context).visit(tree))
+
+
 class PolicyEngine:
-    """
-    YAML-based policy enforcement engine.
-    
-    Enables CISOs to define custom rules without coding.
-    """
-    
+    """YAML-based policy enforcement engine."""
+
     def __init__(self, policy_file: str = "policy.yaml"):
         self.policy_file = policy_file
-        self.rules = []
+        self.rules: List[Dict[str, Any]] = []
         self._load_policies()
-    
+
     def _load_policies(self):
-        """Load policies from YAML file"""
         if not Path(self.policy_file).exists():
             self._create_default_policy()
-        
+
         with open(self.policy_file, 'r') as f:
             data = yaml.safe_load(f)
             self.rules = data.get('rules', [])
-    
+
     def _create_default_policy(self):
-        """Create default policy file"""
         default_policy = {
             'rules': [
                 {
@@ -55,34 +170,14 @@ class PolicyEngine:
                 }
             ]
         }
-        
+
         with open(self.policy_file, 'w') as f:
             yaml.dump(default_policy, f, default_flow_style=False)
-    
+
     def evaluate(self, context: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Evaluate action against policies.
-        
-        Args:
-            context: {
-                'tool': 'delete_database',
-                'role': 'developer',
-                'environment': 'production',
-                ...
-            }
-        
-        Returns:
-            {
-                'action': 'block'|'allow'|'require_approval',
-                'matched_rule': str,
-                'severity': str
-            }
-        """
-        
         for rule in self.rules:
             try:
-                # Safely evaluate condition
-                if self._eval_condition(rule['condition'], context):
+                if _safe_eval(rule['condition'], context):
                     return {
                         'action': rule['action'],
                         'matched_rule': rule['name'],
@@ -90,32 +185,11 @@ class PolicyEngine:
                     }
             except Exception as e:
                 print(f"Error evaluating rule '{rule['name']}': {e}")
-        
+
         return {
             'action': 'allow',
             'matched_rule': 'default',
             'severity': 'low'
         }
-    
-    def _eval_condition(self, condition: str, context: Dict[str, Any]) -> bool:
-        """Safely evaluate condition string"""
-        # Create safe evaluation environment
-        safe_globals = {
-            '__builtins__': {
-                'str': str,
-                'int': int,
-                'float': float,
-                'bool': bool,
-                'len': len
-            }
-        }
-        
-        # Add context variables
-        safe_locals = context.copy()
-        
-        try:
-            return eval(condition, safe_globals, safe_locals)
-        except:
-            return False
 
 __all__ = ['PolicyEngine']

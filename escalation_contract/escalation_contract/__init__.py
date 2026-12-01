@@ -3,6 +3,11 @@ from .report_only import (
     WouldHaveRevoked,
     make_report_only_store,
 )
+from .acknowledge_required import (
+    AcknowledgeRequiredLedger,
+    UnacknowledgedFinding,
+    make_acknowledge_required_store,
+)
 from .contract import (
     ContractAlreadyResolvedError,
     ContractExpiredError,
@@ -17,10 +22,13 @@ __all__ = [
     "ReportOnlyLedger",
     "WouldHaveRevoked",
     "make_report_only_store",
+    "AcknowledgeRequiredLedger",
+    "UnacknowledgedFinding",
+    "make_acknowledge_required_store",
     "EscalationContract",
     "EscalationContractStore",
     "ContractAlreadyResolvedError",
     "ContractExpiredError",
     "ContractNotFoundError",
 ]
-__version__ = "0.1.0"
+__version__ = "0.2.0"

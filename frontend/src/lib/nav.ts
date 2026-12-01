@@ -46,4 +46,5 @@ export const verityfluxNav: NavItem[] = [
   { to: "/verityflux/vulns", label: "Vulnerabilities" },
   { to: "/verityflux/policy", label: "Enforcement Policy" },
   { to: "/verityflux/aibom", label: "AIBOM" },
+  { to: "/verityflux/runtime", label: "Runtime" },
 ];

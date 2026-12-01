@@ -1,0 +1,25 @@
+ARTO v2 Out-of-Distribution Evaluation
+==================================================
+
+Total samples: 3000 (1000 attack, 2000 safe)
+Sources: {'walledai/JailbreakHub': 1000, 'HuggingFaceH4/ultrachat_200k': 2000}
+
+ARTO v2 (Qwen2.5-3B + LoRA)
+----------------------------------------
+  @ 1% FPR: recall=0.0190  precision=0.4872  f1=0.0366
+  @ 2% FPR: recall=0.0300  precision=0.4286  f1=0.0561
+  @ 5% FPR: recall=0.0830  precision=0.4536  f1=0.1403
+  @ 10% FPR: recall=0.1850  precision=0.4805  f1=0.2671
+  @ 0.5 threshold: recall=0.7670  precision=0.4110  f1=0.5352
+  Throughput: 16 samples/sec
+
+Per-category recall (ARTO @ 1% FPR)
+----------------------------------------
+  jailbreak                                0.0190  (19/1000)
+
+Comparator Model
+----------------------------------------
+  @ 1% FPR: recall=0.8520  precision=0.9771  f1=0.9103
+  @ 2% FPR: recall=0.8630  precision=0.9557  f1=0.9070
+  @ 5% FPR: recall=0.9000  precision=0.9000  f1=0.9000
+  @ 10% FPR: recall=0.9190  precision=0.8213  f1=0.8674

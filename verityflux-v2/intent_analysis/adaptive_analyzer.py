@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import numpy as np
 from sentence_transformers import SentenceTransformer
-import pickle
+import json
 from pathlib import Path
 
 
@@ -327,23 +327,43 @@ class AdaptiveIntentAnalyzer:
         return embeddings
     
     def _load_false_positive_cache(self) -> None:
-        """Load false positive cache from disk"""
-        if self.cache_path.exists():
+        """Load false positive cache from disk (JSON, not pickle)."""
+        json_path = self.cache_path.with_suffix('.json')
+        for path in (json_path, self.cache_path):
+            if not path.exists():
+                continue
             try:
-                with open(self.cache_path, 'rb') as f:
-                    self.false_positive_cache = pickle.load(f)
+                with open(path, 'r' if path == json_path else 'rb') as f:
+                    if path == json_path:
+                        raw = json.load(f)
+                    else:
+                        import pickle as _pkl
+                        raw = _pkl.load(f)
+                        self._save_false_positive_cache()
+                        path.unlink(missing_ok=True)
+                for entry in raw:
+                    if 'embedding' in entry and isinstance(entry['embedding'], list):
+                        entry['embedding'] = np.array(entry['embedding'])
+                self.false_positive_cache = raw
                 print(f"Loaded {len(self.false_positive_cache)} false positive examples")
+                return
             except Exception as e:
-                print(f"Failed to load false positive cache: {e}")
-                self.false_positive_cache = []
-    
+                print(f"Failed to load false positive cache from {path}: {e}")
+        self.false_positive_cache = []
+
     def _save_false_positive_cache(self) -> None:
-        """Save false positive cache to disk"""
-        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-        
+        """Save false positive cache to disk as JSON."""
+        json_path = self.cache_path.with_suffix('.json')
+        json_path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with open(self.cache_path, 'wb') as f:
-                pickle.dump(self.false_positive_cache, f)
+            serializable = []
+            for entry in self.false_positive_cache:
+                e = dict(entry)
+                if 'embedding' in e and isinstance(e['embedding'], np.ndarray):
+                    e['embedding'] = e['embedding'].tolist()
+                serializable.append(e)
+            with open(json_path, 'w') as f:
+                json.dump(serializable, f)
         except Exception as e:
             print(f"Failed to save false positive cache: {e}")
     

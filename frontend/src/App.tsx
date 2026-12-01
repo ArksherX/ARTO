@@ -11,6 +11,7 @@ import VestigiaPlaybooks from "./pages/VestigiaPlaybooks";
 import VerityFluxSOC from "./pages/VerityFluxSOC";
 import TesseraRegistry from "./pages/TesseraRegistry";
 import VerityFlux from "./pages/VerityFlux";
+import VerityFluxRuntime from "./pages/VerityFluxRuntime";
 import Approvals from "./pages/Approvals";
 import Settings from "./pages/Settings";
 import Login from "./pages/Login";
@@ -65,6 +66,7 @@ export default function App() {
           <Route path="vulns" element={<Placeholder title="Vulnerabilities" endpoint="/api/v1/vulnerabilities · /owasp/llm · /owasp/agentic" />} />
           <Route path="policy" element={<Placeholder title="Enforcement Policy" endpoint="GET/POST /api/v1/policy · /policy/reload" note="Action tool." />} />
           <Route path="aibom" element={<Placeholder title="AIBOM" endpoint="/api/v2/aibom · register · verify" />} />
+          <Route path="runtime" element={<VerityFluxRuntime />} />
         </Route>
 
         <Route path="/approvals" element={<Approvals />} />

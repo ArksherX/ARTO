@@ -13,13 +13,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # was permanently unhealthy.
 
 # Copy requirements
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements-prod.txt .
+RUN pip install --no-cache-dir -r requirements-prod.txt
 
 # Copy application
 COPY tessera/ ./tessera/
 COPY integration/ ./integration/
 COPY api_server.py .
+COPY trace_context.py .
 # .env is deliberately NOT copied: it is gitignored, so this failed any build
 # from a clean checkout, and baking secrets into an image is wrong regardless.
 # Supply configuration at runtime via environment variables or a mounted
@@ -34,9 +35,9 @@ USER tessera
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-EXPOSE 8000
+EXPOSE 8001
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD curl -f http://localhost:8000/health || exit 1
+  CMD curl -f http://localhost:8001/health || exit 1
 
 CMD ["python", "api_server.py"]

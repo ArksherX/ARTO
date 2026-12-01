@@ -116,3 +116,16 @@ NUS_CH_300-Capstone_Runtime_AI_Governance.docx
 
 # local runtime logs (demo hygiene)
 .local-logs/
+
+# Trained model adapters (large, stored on S3)
+trained_adapter/
+trained_adapter_v1/
+trained_adapter_v2/
+
+# System packages
+*.deb
+
+# Test venvs
+.venv-test/
+.venv-bedrock/
+vestigia/vestigia_anchors/

@@ -127,6 +127,7 @@ class EventCreateRequest(BaseModel):
     action_type: str = Field(..., min_length=1, description="Type of action (e.g. SECURITY_SCAN)")
     status: str = Field(..., min_length=1, description="Event status (SUCCESS, BLOCKED, CRITICAL, ...)")
     evidence: Dict[str, Any] = Field(..., description="Structured evidence payload")
+    session_id: Optional[str] = Field(None, description="Canonical session identifier (from Tessera token)")
     severity: Optional[str] = Field(None, description="Optional severity override")
     trace_id: Optional[str] = Field(None, description="OpenTelemetry trace ID")
     span_id: Optional[str] = Field(None, description="OpenTelemetry span ID")
@@ -661,9 +662,19 @@ app = FastAPI(
 )
 
 # -- CORS middleware --------------------------------------------------------
+def _vestigia_allowed_origins():
+    raw = os.getenv("VESTIGIA_ALLOWED_ORIGINS", "")
+    origins = [o.strip() for o in raw.split(",") if o.strip()]
+    if origins:
+        return origins
+    return [
+        "http://localhost:3000", "http://localhost:8501",
+        "http://localhost:8502", "http://127.0.0.1:3000",
+    ]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_vestigia_allowed_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -842,6 +853,12 @@ async def create_event(body: EventCreateRequest, request: Request):
         "evidence": enriched
     })
 
+    resolved_session_id = body.session_id
+    if not resolved_session_id and isinstance(body.evidence, dict):
+        ce = body.evidence.get("contract_event") or {}
+        req = ce.get("request") or {}
+        resolved_session_id = req.get("session_id")
+
     try:
         event = ledger.append_event(
             actor_id=body.actor_id,
@@ -849,6 +866,7 @@ async def create_event(body: EventCreateRequest, request: Request):
             status=body.status,
             evidence=enriched,
             tenant_id=tenant_id,
+            session_id=resolved_session_id,
         )
     except Exception as exc:
         logger.exception("Failed to append event")

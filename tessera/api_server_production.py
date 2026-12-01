@@ -11,7 +11,7 @@ import hashlib
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import Response, JSONResponse
 from pydantic import BaseModel
 from typing import Optional
 import uvicorn
@@ -90,9 +90,19 @@ if Counter:
     METRICS_ACCESS_DENIALS = Counter("tessera_access_denials_total", "Access denials", ["reason"])
     METRICS_REQUEST_DURATION = Histogram("tessera_request_duration_seconds", "Request duration", ["endpoint"])
 
+def _tessera_allowed_origins():
+    raw = os.getenv("TESSERA_ALLOWED_ORIGINS", "")
+    origins = [o.strip() for o in raw.split(",") if o.strip()]
+    if origins:
+        return origins
+    return [
+        "http://localhost:3000", "http://localhost:8501",
+        "http://localhost:8502", "http://127.0.0.1:3000",
+    ]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_tessera_allowed_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -229,6 +239,43 @@ class SSOMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(SSOMiddleware)
+
+
+# ---------------------------------------------------------------------------
+# Rate limiting -- token bucket per client IP
+# ---------------------------------------------------------------------------
+import time as _time
+
+class _TokenBucket:
+    def __init__(self, rate: float = 10.0, capacity: float = 30.0):
+        self.rate = rate
+        self.capacity = capacity
+        self._buckets: dict = {}
+
+    def allow(self, key: str) -> bool:
+        now = _time.monotonic()
+        tokens, last = self._buckets.get(key, (self.capacity, now))
+        tokens = min(self.capacity, tokens + (now - last) * self.rate)
+        if tokens < 1.0:
+            return False
+        self._buckets[key] = (tokens - 1.0, now)
+        return True
+
+_tessera_rate_limiter = _TokenBucket(
+    rate=float(os.getenv("TESSERA_RATE_LIMIT_RPS", "10")),
+    capacity=float(os.getenv("TESSERA_RATE_LIMIT_BURST", "30")),
+)
+
+@app.middleware("http")
+async def _rate_limit_middleware(request, call_next):
+    client_ip = request.client.host if request.client else "unknown"
+    if not _tessera_rate_limiter.allow(client_ip):
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Rate limit exceeded"},
+            headers={"Retry-After": "1"},
+        )
+    return await call_next(request)
 
 
 class TokenRequest(BaseModel):
@@ -501,7 +548,27 @@ def access_validate(req: AccessValidate, request: Request):
 
 @app.get("/health")
 def health():
-    return {"status": "healthy", "service": "tessera-iam", "verityflux": VERITYFLUX_AVAILABLE}
+    checks = {"api": "healthy"}
+    overall = "healthy"
+    try:
+        conn = registry_adapter.persistence.pg_pool.getconn()
+        registry_adapter.persistence.pg_pool.putconn(conn)
+        checks["postgres"] = "healthy"
+    except Exception as e:
+        checks["postgres"] = f"unhealthy: {e}"
+        overall = "degraded"
+    try:
+        registry_adapter.persistence.redis.ping()
+        checks["redis"] = "healthy"
+    except Exception as e:
+        checks["redis"] = f"unhealthy: {e}"
+        overall = "degraded"
+    return {
+        "status": overall,
+        "service": "tessera-iam",
+        "verityflux": VERITYFLUX_AVAILABLE,
+        "components": checks,
+    }
 
 
 @app.get("/metrics")

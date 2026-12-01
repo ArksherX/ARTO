@@ -13,6 +13,11 @@ from typing import Any, Dict, Optional
 logger = logging.getLogger("verityflux.task_queue_store")
 
 
+def _sanitize_dsn(dsn: str) -> str:
+    import re
+    return re.sub(r"://([^:]+):[^@]+@", r"://\1:***@", dsn)
+
+
 class PostgresTaskQueue:
     """Postgres-backed task queue with atomic dequeue (SKIP LOCKED)."""
 
@@ -237,7 +242,7 @@ def build_task_queue():
                 ) from exc
             logger.warning(
                 "PostgreSQL unavailable (%s) -- task queue falling back to files: %s",
-                dsn, exc,
+                _sanitize_dsn(dsn), exc,
             )
     from core.worker import LocalTaskQueue
     return LocalTaskQueue()

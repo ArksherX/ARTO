@@ -39,6 +39,12 @@ from core.hsm_client import get_hsm_from_env
 
 logger = logging.getLogger("vestigia.postgres_ledger")
 
+
+def _sanitize_dsn(dsn: str) -> str:
+    """Mask password in a DSN so it is safe to log."""
+    import re
+    return re.sub(r"://([^:]+):[^@]+@", r"://\1:***@", dsn)
+
 # Arbitrary but fixed key for the transaction-level advisory lock that
 # serialises ledger appends. Every writer must use the same value.
 _APPEND_LOCK_KEY = 0x5645_5354  # "VEST"
@@ -126,7 +132,7 @@ class PostgresLedger:
                         )
             finally:
                 self._pool.putconn(conn2)
-            logger.info("PostgreSQL connection pool established (%s)", dsn)
+            logger.info("PostgreSQL connection pool established (%s)", _sanitize_dsn(dsn))
             hsm = get_hsm_from_env()
             self._witness = MerkleWitness(hsm_client=hsm)
             if os.getenv("VESTIGIA_BLOCKCHAIN_ANCHORING", "false").lower() == "true":
@@ -140,7 +146,7 @@ class PostgresLedger:
             if os.getenv("VESTIGIA_LEDGER_STRICT", "false").lower() == "true":
                 logger.error(
                     "PostgreSQL unavailable (%s) and VESTIGIA_LEDGER_STRICT is set: %s",
-                    dsn, exc,
+                    _sanitize_dsn(dsn), exc,
                 )
                 raise RuntimeError(
                     "Vestigia ledger requires PostgreSQL but it is unavailable: "
@@ -149,7 +155,7 @@ class PostgresLedger:
                 ) from exc
             logger.warning(
                 "PostgreSQL unavailable (%s) -- falling back to JSON ledger: %s",
-                dsn,
+                _sanitize_dsn(dsn),
                 exc,
             )
             self._pool = None
@@ -236,6 +242,7 @@ class PostgresLedger:
         tenant_id: Optional[str] = None,
         trace_id: Optional[str] = None,
         span_id: Optional[str] = None,
+        session_id: Optional[str] = None,
     ) -> VestigiaEvent:
         """Append an immutable event to the ledger and return it."""
 
@@ -248,6 +255,7 @@ class PostgresLedger:
                 evidence=evidence,
                 event_id=event_id,
                 tenant_id=tenant_id,
+                session_id=session_id,
             )
 
         # --- normalise inputs ---
@@ -316,11 +324,11 @@ class PostgresLedger:
                     INSERT INTO vestigia_events (
                         event_id, timestamp, tenant_id, actor_id, action_type,
                         status, evidence, integrity_hash, previous_hash,
-                        trace_id, span_id
+                        trace_id, span_id, session_id
                     ) VALUES (
                         %s, %s, %s, %s, %s,
                         %s, %s, %s, %s,
-                        %s, %s
+                        %s, %s, %s
                     )
                     """,
                     (
@@ -335,6 +343,7 @@ class PostgresLedger:
                         previous_hash,
                         trace_id,
                         span_id,
+                        session_id,
                     ),
                 )
             conn.commit()
@@ -388,6 +397,7 @@ class PostgresLedger:
         return VestigiaEvent(
             timestamp=timestamp,
             tenant_id=tenant_id,
+            session_id=session_id,
             actor_id=actor_id,
             action_type=action_type,
             status=status,

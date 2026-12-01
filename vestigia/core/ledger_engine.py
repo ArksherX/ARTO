@@ -94,6 +94,7 @@ class VestigiaEvent:
     event_id: str
     previous_hash: str
     tenant_id: Optional[str] = None
+    session_id: Optional[str] = None
     
     def to_dict(self) -> dict:
         return asdict(self)
@@ -608,7 +609,8 @@ class VestigiaLedger:
         status: Union[str, EventStatus],
         evidence: Union[str, StructuredEvidence, Dict],
         event_id: Optional[str] = None,
-        tenant_id: Optional[str] = None
+        tenant_id: Optional[str] = None,
+        session_id: Optional[str] = None,
     ) -> VestigiaEvent:
         """
         Append immutable event to ledger (THREAD-SAFE)
@@ -686,6 +688,7 @@ class VestigiaLedger:
             event_data = {
                 'timestamp': timestamp,
                 'tenant_id': tenant_id,
+                'session_id': session_id,
                 'actor_id': actor_id,
                 'action_type': action_type,
                 'status': status,

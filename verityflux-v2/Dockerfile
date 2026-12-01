@@ -24,8 +24,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements-prod.txt .
+RUN pip install --no-cache-dir -r requirements-prod.txt
 
 # First-party packages that api/v2/main.py and its imports actually need.
 COPY api/ ./api/
@@ -36,6 +36,7 @@ COPY integrations/ ./integrations/
 COPY intent_analysis/ ./intent_analysis/
 COPY verityflux_enterprise/ ./verityflux_enterprise/
 COPY config/ ./config/
+COPY trace_context.py .
 
 # Writable scratch for anything that still touches disk. Deliberately empty:
 # the stores it used to hold now live in PostgreSQL, and a container that

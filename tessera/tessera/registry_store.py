@@ -27,6 +27,11 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("tessera.registry_store")
 
+
+def _sanitize_dsn(dsn: str) -> str:
+    import re
+    return re.sub(r"://([^:]+):[^@]+@", r"://\1:***@", dsn)
+
 Entry = Dict[str, Any]
 Entries = Dict[str, Entry]
 
@@ -206,7 +211,7 @@ def build_store(registry_path: str, tenant_enabled_fn, tenant_paths_fn,
                 ) from exc
             logger.warning(
                 "PostgreSQL unavailable (%s) -- registry falling back to JSON: %s",
-                dsn, exc,
+                _sanitize_dsn(dsn), exc,
             )
     return JsonRegistryStore(registry_path, tenant_enabled_fn, tenant_paths_fn,
                              tenant_path_fn, default_entries_fn)

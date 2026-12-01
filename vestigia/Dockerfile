@@ -12,11 +12,11 @@ RUN apt-get update && apt-get install -y \
 
 # Copy requirements first (for layer caching)
 # Make sure you create this file first (see below)
-COPY requirements.txt .
+COPY requirements-prod.txt .
 
-# Install Python dependencies
+# Install Python dependencies (slim: no dashboard deps)
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+    pip install --no-cache-dir -r requirements-prod.txt
 
 # Copy application code
 COPY . .
@@ -28,17 +28,12 @@ RUN useradd -m -u 1000 vestigia && \
 
 USER vestigia
 
-# Expose Streamlit port
-EXPOSE 8501
+EXPOSE 8002
 
-# Health check - Updated to use your actual vestigia_core.py file
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl --fail http://localhost:8501/_stcore/health || exit 1
+    CMD curl --fail http://localhost:8002/health || exit 1
 
-# Default command: Launches your Dashboard
-CMD ["streamlit", "run", "web_ui/vestigia_dashboard.py", "--server.port=8501", "--server.address=0.0.0.0"]
+CMD ["python", "api_server.py"]
 
-# Labels
-LABEL maintainer="security@company.com" \
-      version="1.0" \
-      description="Vestigia - Immutable AI Observability Dashboard"
+LABEL version="1.0" \
+      description="Vestigia - Immutable AI Observability Ledger"

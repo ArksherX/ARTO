@@ -30,6 +30,11 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("verityflux.doc_store")
 
+
+def _sanitize_dsn(dsn: str) -> str:
+    import re
+    return re.sub(r"://([^:]+):[^@]+@", r"://\1:***@", dsn)
+
 Doc = Dict[str, Any]
 _GLOBAL = ""          # sentinel for "not tenant scoped"
 
@@ -193,7 +198,7 @@ def build_doc_store(global_path_fn, tenant_path_fn, iter_tenant_paths_fn,
                 ) from exc
             logger.warning(
                 "PostgreSQL unavailable (%s) -- document store falling back to files: %s",
-                dsn, exc,
+                _sanitize_dsn(dsn), exc,
             )
     return JsonDocStore(global_path_fn, tenant_path_fn, iter_tenant_paths_fn,
                         json_default=json_default)

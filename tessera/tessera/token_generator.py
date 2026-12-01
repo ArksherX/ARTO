@@ -269,8 +269,7 @@ class TokenGenerator:
         if self.include_nonce:
             payload['nonce'] = secrets.token_urlsafe(16)
 
-        if session_id:
-            payload['session_id'] = session_id
+        payload['session_id'] = session_id or f"ses_{secrets.token_hex(12)}"
         if memory_hash:
             payload['memory_hash'] = memory_hash
         if jkt:

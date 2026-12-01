@@ -210,19 +210,20 @@ class EventCorrelator:
             # Appending per check duplicated it in the timeline and inflated
             # total_events, so match once per event.
             hit = False
-            evidence = ev_dict.get("evidence", {})
-            if isinstance(evidence, dict):
-                metadata = evidence.get("metadata", {})
-                if metadata.get(field_name) == value:
-                    hit = True
-                contract_event = evidence.get("contract_event") or {}
-                request = contract_event.get("request") or {}
-                actor = contract_event.get("actor") or {}
-                if request.get(field_name) == value or actor.get(field_name) == value:
-                    hit = True
-            # Exact match only. This was endswith(), so correlating session
-            # "s1" also pulled in an actor called "agents1" -- a timeline with
-            # someone else's events in it, which is worse than an empty one.
+            # First-class field check (canonical session_id, tenant_id, etc.)
+            if ev_dict.get(field_name) == value:
+                hit = True
+            if not hit:
+                evidence = ev_dict.get("evidence", {})
+                if isinstance(evidence, dict):
+                    metadata = evidence.get("metadata", {})
+                    if metadata.get(field_name) == value:
+                        hit = True
+                    contract_event = evidence.get("contract_event") or {}
+                    request = contract_event.get("request") or {}
+                    actor = contract_event.get("actor") or {}
+                    if request.get(field_name) == value or actor.get(field_name) == value:
+                        hit = True
             if ev_dict.get("actor_id") == value:
                 hit = True
 

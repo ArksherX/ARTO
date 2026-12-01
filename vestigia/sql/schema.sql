@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS vestigia_events (
     event_sequence  BIGSERIAL,
     trace_id        VARCHAR(64),
     span_id         VARCHAR(64),
+    session_id      VARCHAR(255),
     metadata        JSONB           DEFAULT '{}'
 );
 

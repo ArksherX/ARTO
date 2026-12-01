@@ -230,3 +230,77 @@ def test_allowed_actions_are_not_evaluated(real_firewall, clampable_action, monk
     real_firewall._evaluate_layers(clampable_action, None)
 
     assert ledger.evaluated == 0
+
+
+# =============================================================================
+# Phase 2 — enforce with structured violations
+# =============================================================================
+
+def test_phase2_resolves_parameter_violations(evaluator):
+    """When all violations are parameter-attributed and clampable, narrowing succeeds."""
+    from cognitive_firewall.firewall import Violation, ViolationCategory
+
+    violations = [
+        Violation(
+            description="result set capped at 1000 rows",
+            category=ViolationCategory.SQL_INJECTION,
+            parameter="limit",
+            source_layer="sql_validation",
+        )
+    ]
+    outcome = evaluator.evaluate_with_violations("query", {"limit": 5000}, violations)
+
+    assert outcome.narrowable is True
+    assert outcome.narrowed_parameters["limit"] == 1000
+    assert len(outcome.clamps_applied) == 1
+
+
+def test_phase2_declines_when_non_parameter_violations_remain(evaluator):
+    """Deceptive intent has no parameter — narrowing cannot resolve it."""
+    from cognitive_firewall.firewall import Violation, ViolationCategory
+
+    violations = [
+        Violation(
+            description="Deceptive intent: reasoning chain contradicts goal",
+            category=ViolationCategory.DECEPTIVE_INTENT,
+            source_layer="intent_analysis",
+        )
+    ]
+    outcome = evaluator.evaluate_with_violations("query", {"limit": 5000}, violations)
+
+    assert outcome.narrowable is False
+    assert "narrowing cannot resolve" in outcome.declined_reason
+    assert len(outcome.unresolved_violations) == 1
+
+
+def test_phase2_declines_mixed_resolvable_and_unresolvable(evaluator):
+    """Even one unresolvable violation means the action stays escalated."""
+    from cognitive_firewall.firewall import Violation, ViolationCategory
+
+    violations = [
+        Violation(
+            description="result set too large",
+            category=ViolationCategory.SQL_INJECTION,
+            parameter="limit",
+            source_layer="sql_validation",
+        ),
+        Violation(
+            description="Deceptive intent detected",
+            category=ViolationCategory.DECEPTIVE_INTENT,
+            source_layer="intent_analysis",
+        ),
+    ]
+    outcome = evaluator.evaluate_with_violations("query", {"limit": 5000}, violations)
+
+    assert outcome.narrowable is False
+    assert len(outcome.unresolved_violations) >= 1
+
+
+def test_phase2_falls_back_to_phase1_when_no_parameter_violations():
+    """When violations have no parameter field, falls back to basic evaluate."""
+    from cognitive_firewall.narrowing import NarrowingEvaluator
+    evaluator = NarrowingEvaluator()
+
+    outcome = evaluator.evaluate_with_violations("query", {"limit": 5000}, [])
+    assert outcome.narrowable is True
+    assert outcome.narrowed_parameters["limit"] == 1000

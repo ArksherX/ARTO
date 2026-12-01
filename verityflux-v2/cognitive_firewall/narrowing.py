@@ -1,4 +1,4 @@
-"""Parameter narrowing — Phase 1 (report-only).
+"""Parameter narrowing — Phases 1 and 2.
 
 NARROW is the missing middle in ARTO's decision vocabulary. Today a high-risk
 action is either blocked or sent to a human; there is no outcome where it
@@ -10,11 +10,6 @@ CAGE's GovernanceDecision.NARROW covers this case: an action that exceeds a
 soft threshold but is not a hard violation gets its parameters clamped rather
 than refused — semantics preserved, scope reduced.
 
-**Phase 1 computes the narrowing and records it. It never changes a decision.**
-The purpose is to find out how often NARROW would fire, and whether the clamps
-look right, before anything executes differently. Same discipline as the
-escalation-contract rollout: measure first, enforce later.
-
 Design constraints, carried from the scope and deliberately strict:
 
 - **Clamp, never transform.** A value is reduced within its own type and
@@ -25,25 +20,24 @@ Design constraints, carried from the scope and deliberately strict:
 - **Never applies to hard blocks.** Callers must only consult this below the
   hard-block line; see the note in firewall._evaluate_layers.
 
-KNOWN LIMIT — and a prerequisite for Phase 2:
+Phase 1 (report-only): computes what clamping would do and records it. Never
+changes a decision. Remains the default.
 
-The firewall records violations as free-text strings (`violations.append(
-f"SQL: {description}")` and similar), so there is no mapping from a violation
-back to the parameter that caused it. This module can therefore answer "does
-this action have a parameter that exceeds a known soft bound?" but NOT "would
-clamping it actually resolve the violation?"
+Phase 2 (enforce, opt-in per tenant): with structured violations carrying
+parameter attribution, narrowing can now verify that a clamp actually resolves
+the violation. If ALL parameter-attributed violations are resolved by clamping,
+the action proceeds in reduced form. If any non-parameter violation remains
+(e.g. "Deceptive intent"), narrowing declines.
 
-For Phase 1 that is fine — the number being measured is how often a high-risk
-action has something clampable at all. It is not fine for Phase 2: clamping
-`limit` from 5000 to 1000 does nothing if the violation was "Deceptive intent
-detected", and shipping a narrowed action that still violates would be worse
-than blocking it. **Structured, parameter-attributed violations are a
-prerequisite for enforcing NARROW**, and that work is not in this phase.
+A narrowed action must be LOUDER in the audit trail than a blocked one.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from cognitive_firewall.firewall import Violation
 
 
 @dataclass(frozen=True)
@@ -77,7 +71,6 @@ def _subset_of(allowed: frozenset) -> Tuple[Callable[[Any], bool], Callable[[Any
         return isinstance(value, (list, tuple, set)) and not set(value) <= allowed
 
     def clamp(value: Any) -> Any:
-        # Preserve input ordering; drop only what is not permitted.
         return [v for v in value if v in allowed]
 
     return violates, clamp
@@ -112,20 +105,20 @@ def _default_rules() -> List[ClampRule]:
 
 @dataclass
 class NarrowingOutcome:
-    """What narrowing would have done to one action."""
+    """What narrowing would have done (or did) to one action."""
 
     narrowable: bool
     original_parameters: Dict[str, Any] = field(default_factory=dict)
     narrowed_parameters: Dict[str, Any] = field(default_factory=dict)
-    #: Human-readable description of each clamp that would have been applied.
     clamps_applied: List[str] = field(default_factory=list)
-    #: Why narrowing was declined, when it was.
     declined_reason: Optional[str] = None
+    enforced: bool = False
+    unresolved_violations: List[str] = field(default_factory=list)
 
 
 @dataclass
 class NarrowingLedger:
-    """Phase 1 record of what NARROW would have done.
+    """Record of what NARROW did or would have done.
 
     Process-local and intentionally simple — the point is a rate, not durable
     evidence.
@@ -133,17 +126,22 @@ class NarrowingLedger:
 
     evaluated: int = 0
     would_have_narrowed: int = 0
+    enforced: int = 0
     declined_no_rule: int = 0
+    declined_unresolved: int = 0
     examples: List[NarrowingOutcome] = field(default_factory=list)
-    #: Bounded so a long-running process cannot grow this without limit.
     max_examples: int = 100
 
     def record(self, outcome: NarrowingOutcome) -> None:
         self.evaluated += 1
         if outcome.narrowable:
             self.would_have_narrowed += 1
+            if outcome.enforced:
+                self.enforced += 1
             if len(self.examples) < self.max_examples:
                 self.examples.append(outcome)
+        elif outcome.unresolved_violations:
+            self.declined_unresolved += 1
         else:
             self.declined_no_rule += 1
 
@@ -151,16 +149,15 @@ class NarrowingLedger:
         return {
             "candidates_evaluated": self.evaluated,
             "would_have_narrowed": self.would_have_narrowed,
+            "enforced": self.enforced,
             "declined_no_rule": self.declined_no_rule,
-            # The number this phase exists to produce: the share of high-risk
-            # outcomes that could have proceeded in reduced form instead of
-            # being blocked or escalated to a human.
+            "declined_unresolved": self.declined_unresolved,
             "narrowable_rate": (self.would_have_narrowed / self.evaluated) if self.evaluated else None,
         }
 
 
 class NarrowingEvaluator:
-    """Computes what narrowing would do. Applies nothing."""
+    """Computes what narrowing would do, and optionally enforces it."""
 
     def __init__(self, rules: Optional[List[ClampRule]] = None):
         self._rules: Dict[Tuple[str, str], ClampRule] = {}
@@ -168,11 +165,10 @@ class NarrowingEvaluator:
             self._rules[(rule.tool, rule.parameter)] = rule
 
     def evaluate(self, tool_name: str, parameters: Dict[str, Any]) -> NarrowingOutcome:
-        """Return what would be clamped, without clamping anything.
+        """Phase 1: return what would be clamped, without clamping anything.
 
         `narrowable=True` means "a parameter exceeds a known soft bound and a
-        rule exists to reduce it" — not "clamping would make this action
-        acceptable". See the KNOWN LIMIT note in the module docstring.
+        rule exists to reduce it".
         """
         parameters = parameters or {}
         offending: List[Tuple[str, ClampRule, Any]] = []
@@ -197,6 +193,80 @@ class NarrowingEvaluator:
             new_value = rule.clamp(value)
             narrowed[name] = new_value
             clamps.append(f"{tool_name}.{name}: {value!r} -> {new_value!r} ({rule.description})")
+
+        return NarrowingOutcome(
+            narrowable=True,
+            original_parameters=dict(parameters),
+            narrowed_parameters=narrowed,
+            clamps_applied=clamps,
+        )
+
+    def evaluate_with_violations(
+        self, tool_name: str, parameters: Dict[str, Any], violations: List[Violation]
+    ) -> NarrowingOutcome:
+        """Phase 2: evaluate whether clamping resolves the violations.
+
+        Returns narrowable=True only if every violation that names a parameter
+        is resolved by a clamp rule AND no non-parameter violations remain.
+        A violation without a `parameter` field (e.g. "Deceptive intent") is
+        unresolvable by narrowing — the action must stay escalated.
+        """
+        parameters = parameters or {}
+
+        parameter_violations: List[Tuple[Violation, str]] = []
+        unresolvable: List[str] = []
+
+        for v in violations:
+            param = getattr(v, "parameter", None)
+            if param and self._rules.get((tool_name, param)):
+                parameter_violations.append((v, param))
+            else:
+                unresolvable.append(str(v))
+
+        if unresolvable:
+            return NarrowingOutcome(
+                narrowable=False,
+                original_parameters=dict(parameters),
+                declined_reason="violations exist that narrowing cannot resolve",
+                unresolved_violations=unresolvable,
+            )
+
+        if not parameter_violations:
+            return self.evaluate(tool_name, parameters)
+
+        narrowed = dict(parameters)
+        clamps: List[str] = []
+        resolved_params: set = set()
+
+        for v, param_name in parameter_violations:
+            rule = self._rules[(tool_name, param_name)]
+            value = parameters.get(param_name)
+            if value is not None and rule.violates(value):
+                new_value = rule.clamp(value)
+                narrowed[param_name] = new_value
+                clamps.append(
+                    f"{tool_name}.{param_name}: {value!r} -> {new_value!r} ({rule.description})"
+                )
+                resolved_params.add(param_name)
+            elif value is not None:
+                unresolvable.append(
+                    f"{str(v)} (parameter '{param_name}' does not violate the clamp rule)"
+                )
+
+        if unresolvable:
+            return NarrowingOutcome(
+                narrowable=False,
+                original_parameters=dict(parameters),
+                declined_reason="some parameter violations are not resolved by existing clamp rules",
+                unresolved_violations=unresolvable,
+            )
+
+        if not clamps:
+            return NarrowingOutcome(
+                narrowable=False,
+                original_parameters=dict(parameters),
+                declined_reason="no parameter exceeded a known soft bound",
+            )
 
         return NarrowingOutcome(
             narrowable=True,

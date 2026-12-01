@@ -1,8 +1,32 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: arto
+      POSTGRES_PASSWORD: arto_dev
+      POSTGRES_DB: arto
+    ports:
+      - "15432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U arto"]
+      interval: 3s
+      retries: 10
+
   redis:
     image: redis:7-alpine
     ports:
       - "16379:6379"
+
+  init-db:
+    image: postgres:16-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./vestigia/sql:/sql:ro
+    entrypoint: ["sh", "-c", "psql $PGDSN -f /sql/schema.sql && psql $PGDSN -f /sql/phase8-session-id.sql || true"]
+    environment:
+      PGDSN: "postgresql://arto:arto_dev@postgres:5432/arto"
 
   vestigia-api:
     env_file:
@@ -17,10 +41,13 @@ services:
       PYTHONPATH: "/app"
       VESTIGIA_PORT: "8002"
       VESTIGIA_API_KEY: "dev-vestigia-key"
+      VESTIGIA_DB_DSN: "postgresql://arto:arto_dev@postgres:5432/arto"
     ports:
       - "8002:8002"
     depends_on:
-      - redis
+      postgres:
+        condition: service_healthy
+      redis:
 
   tessera-api:
     env_file:
@@ -34,14 +61,17 @@ services:
     environment:
       PYTHONPATH: "/app"
       TESSERA_PORT: "8001"
+      TESSERA_DB_DSN: "postgresql://arto:arto_dev@postgres:5432/arto"
       MLRT_INTEGRATION_ENABLED: "true"
       MLRT_VESTIGIA_INGEST_URL: "http://vestigia-api:8002/events"
       MLRT_VESTIGIA_API_KEY: "dev-vestigia-key"
     ports:
       - "8001:8001"
     depends_on:
-      - vestigia-api
-      - redis
+      postgres:
+        condition: service_healthy
+      vestigia-api:
+      redis:
 
   verityflux-api:
     env_file:
@@ -55,13 +85,16 @@ services:
     environment:
       PYTHONPATH: "/app"
       VERITYFLUX_PORT: "8003"
+      VERITYFLUX_DB_DSN: "postgresql://arto:arto_dev@postgres:5432/arto"
       MLRT_INTEGRATION_ENABLED: "true"
       MLRT_VESTIGIA_INGEST_URL: "http://vestigia-api:8002/events"
       MLRT_VESTIGIA_API_KEY: "dev-vestigia-key"
     ports:
       - "8003:8003"
     depends_on:
-      - vestigia-api
+      postgres:
+        condition: service_healthy
+      vestigia-api:
 
   tessera-ui:
     env_file:
