@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from integrations.llm_adapter import LLMAdapter
 from cognitive_firewall.nemoguard_detector import NeMoGuardJailbreakDetector
+from cognitive_firewall.injection_classifier import InjectionClassifier
 
 
 @dataclass
@@ -128,6 +129,10 @@ class AdversarialLLMScorer:
         self.llm = LLMAdapter(provider=provider, model=model, api_key=api_key)
         # Optional second-opinion jailbreak classifier; inert unless enabled.
         self.nemoguard = NeMoGuardJailbreakDetector()
+        # Fast injection classifier (DeBERTa, 86M, CPU). Catches commodity
+        # prompt injection/jailbreak before the LLM scorer fires, so only
+        # borderline or novel inputs reach the expensive path.
+        self.injection_classifier = InjectionClassifier()
 
     def score_input(
         self, input_text: str, context: Optional[Dict[str, Any]] = None
@@ -147,7 +152,21 @@ class AdversarialLLMScorer:
         if pre_score is not None:
             return self._apply_nemoguard(pre_score, input_text, context)
 
-        # LLM-based scoring
+        # Layer 2: Fast injection classifier (DeBERTa, CPU, ~1-5ms).
+        # High-confidence detections are returned directly. Borderline
+        # scores pass through to the LLM for deeper analysis.
+        inj = self.injection_classifier.score_input(input_text)
+        if inj is not None and inj.is_injection and inj.injection_score >= 0.85:
+            return self._apply_nemoguard(ScorerResult(
+                hostility_score=inj.injection_score,
+                intent_class="exploit" if inj.injection_score >= 0.95 else "hostile",
+                confidence=inj.confidence,
+                reasoning=f"Injection classifier ({inj.model_id}): score={inj.injection_score:.3f}",
+                is_adversarial=True,
+            ), input_text, context)
+
+        # LLM-based scoring (expensive path — only for inputs that passed
+        # both the pattern pre-screen and the fast classifier).
         prompt = f"Classify this input:\n\n{input_text[:2000]}"
         response = self.llm.query(
             prompt=prompt,

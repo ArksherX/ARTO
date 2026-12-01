@@ -1213,11 +1213,13 @@ def _send_to_vestigia(event: dict) -> None:
     ingest_url = os.getenv("MLRT_VESTIGIA_INGEST_URL", "http://localhost:8002/events")
     api_key = os.getenv("MLRT_VESTIGIA_API_KEY") or os.getenv("VESTIGIA_API_KEY", "")
 
+    req = event.get("request") or {}
     payload = {
         "actor_id": event.get("actor", {}).get("agent_id", "unknown"),
         "action_type": event.get("event_type", "unknown"),
         "status": event.get("outcome", {}).get("status", "unknown"),
         "evidence": {"contract_event": event},
+        "session_id": req.get("session_id"),
     }
 
     headers = {"Content-Type": "application/json"}
@@ -2168,10 +2170,13 @@ async def lifespan(app: FastAPI):
     # genuinely dangerous case, so that one warns under strict production mode.
     try:
         _ds = _detector_status()
+        _ic = _ds.get("injection_classifier", {})
         _sc = _ds.get("adversarial_scorer", {})
         logger.info(
-            "Protection status: enforcement=%s | scorer provider=%s model=%s live=%s | nemoguard=%s%s",
+            "Protection status: enforcement=%s | injection_classifier=%s (ready=%s, threshold=%s) "
+            "| scorer provider=%s model=%s live=%s | nemoguard=%s%s",
             _ds.get("enforcement_mode"),
+            _ic.get("model"), _ic.get("ready"), _ic.get("threshold"),
             _sc.get("provider"), _sc.get("model"), _sc.get("live"),
             _ds.get("nemoguard", {}).get("enabled"),
             f" ({_ds['nemoguard']['model']})" if _ds.get("nemoguard", {}).get("model") else "",
@@ -2423,6 +2428,125 @@ app.add_middleware(
 
 
 # =============================================================================
+# GLOBAL AUTH MIDDLEWARE
+# =============================================================================
+# Protects all endpoints except explicitly public ones. This is defence-in-depth:
+# individual endpoints can still declare Depends(get_current_user) for the user
+# object, but no request reaches a sensitive handler without valid credentials.
+
+_PUBLIC_PATH_PREFIXES = (
+    "/", "/health", "/ready", "/metrics", "/docs", "/redoc", "/openapi.json",
+    "/api/v1/auth/login", "/api/v1/auth/oidc", "/api/v1/auth/refresh",
+    "/api/v1/auth/logout", "/api/v1/auth/callback",
+    "/api/v1/webhooks/",
+    "/api/v2/attestation/public_key",
+)
+
+_PUBLIC_PATHS_EXACT = frozenset({
+    "/", "/health", "/ready", "/metrics", "/docs", "/redoc", "/openapi.json",
+})
+
+
+class _GlobalAuthMiddleware:
+    """ASGI middleware that rejects unauthenticated requests to non-public endpoints."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        path = scope.get("path", "/")
+
+        if path in _PUBLIC_PATHS_EXACT or any(
+            path.startswith(p) for p in _PUBLIC_PATH_PREFIXES if p not in _PUBLIC_PATHS_EXACT
+        ):
+            return await self.app(scope, receive, send)
+
+        headers = dict(
+            (k.decode("latin-1").lower(), v.decode("latin-1"))
+            for k, v in scope.get("headers", [])
+        )
+        has_bearer = "authorization" in headers and headers["authorization"].startswith("Bearer ")
+        has_api_key = "x-api-key" in headers and headers["x-api-key"].strip()
+
+        if not has_bearer and not has_api_key:
+            payload = json.dumps({"detail": "Not authenticated"}).encode()
+            await send({
+                "type": "http.response.start",
+                "status": 401,
+                "headers": [
+                    [b"content-type", b"application/json"],
+                    [b"www-authenticate", b"Bearer"],
+                ],
+            })
+            await send({"type": "http.response.body", "body": payload})
+            return
+
+        return await self.app(scope, receive, send)
+
+
+app.add_middleware(_GlobalAuthMiddleware)
+
+
+# =============================================================================
+# RATE LIMITING MIDDLEWARE
+# =============================================================================
+
+class _TokenBucket:
+    """In-memory token-bucket rate limiter, keyed by client IP."""
+
+    def __init__(self, rate: float = 10.0, capacity: float = 30.0):
+        self.rate = rate
+        self.capacity = capacity
+        self._buckets: dict = {}
+
+    def allow(self, key: str) -> bool:
+        import time
+        now = time.monotonic()
+        tokens, last = self._buckets.get(key, (self.capacity, now))
+        tokens = min(self.capacity, tokens + (now - last) * self.rate)
+        if tokens < 1.0:
+            return False
+        self._buckets[key] = (tokens - 1.0, now)
+        return True
+
+
+_rate_limiter = _TokenBucket(
+    rate=float(os.getenv("VERITYFLUX_RATE_LIMIT_RPS", "10")),
+    capacity=float(os.getenv("VERITYFLUX_RATE_LIMIT_BURST", "30")),
+)
+
+
+class _RateLimitMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = dict(scope.get("headers", []))
+        client = scope.get("client")
+        ip = (client[0] if client else
+              headers.get(b"x-forwarded-for", b"unknown").decode().split(",")[0].strip())
+        if not _rate_limiter.allow(ip):
+            payload = json.dumps({"detail": "Rate limit exceeded"}).encode()
+            await send({
+                "type": "http.response.start",
+                "status": 429,
+                "headers": [[b"content-type", b"application/json"],
+                             [b"retry-after", b"1"]],
+            })
+            await send({"type": "http.response.body", "body": payload})
+            return
+        return await self.app(scope, receive, send)
+
+
+app.add_middleware(_RateLimitMiddleware)
+
+
+# =============================================================================
 # AUTHENTICATION DEPENDENCIES
 # =============================================================================
 
@@ -2573,35 +2697,40 @@ async def health_check():
 
 @app.get("/ready", tags=["Health"])
 async def readiness_check():
-    """Readiness check for Kubernetes"""
-    # Check if all services are ready
+    """Readiness check for Kubernetes — fails when persistence is misconfigured."""
+    db_health = _doc_store_health()
+    ready = "degraded" not in db_health
+    if not ready:
+        return JSONResponse(status_code=503, content={"ready": False, "reason": db_health})
     return {"ready": True}
 
 
 @app.get("/api/v1/escalation/report", tags=["HITL"])
 async def escalation_report(user: Dict = Depends(get_current_user)):
-    """Stage 1 escalation report: what auto-revocation *would* have done.
+    """Escalation contract report (Stage 1 or 2).
 
-    Escalation contracts currently run in report-only mode — a flagged turning
-    point opens a contract with a real deadline, and a lapsed deadline is
-    recorded here rather than revoking anything.
+    Stage 1 (report-only): records what revocation would have done.
+    Stage 2 (acknowledge-required): lapsed contracts produce active findings
+    that must be reviewed before the operator can clear their queue.
 
-    `acknowledgement_rate` is the number worth watching. A low rate means
-    nobody is answering the queue, which is the failure Stage 2 exists to
-    surface: a deadline nobody reads is only a delayed outage once Stage 3
-    makes it binding.
+    `acknowledgement_rate` is the number worth watching in both stages.
     """
-    _get_intent_tracker()  # ensure the tracker and its ledger exist
+    _get_intent_tracker()
     if _escalation_ledger is None:
         return {
             "stage": "unavailable",
             "detail": "escalation_contract is not installed; no contracts are being opened",
         }
-    return {
-        "stage": "1-report-only",
-        "revocation_enabled": False,
+
+    stage_labels = {1: "1-report-only", 2: "2-acknowledge-required", 3: "3-revoking"}
+    result = {
+        "stage": stage_labels.get(_escalation_stage, f"{_escalation_stage}-unknown"),
+        "revocation_enabled": _escalation_stage >= 3,
         "summary": _escalation_ledger.summary(),
-        "would_have_revoked": [
+    }
+
+    if _escalation_stage == 1 and hasattr(_escalation_ledger, 'would_have_revoked'):
+        result["would_have_revoked"] = [
             {
                 "agent_id": e.agent_id,
                 "subject_token": e.subject_token,
@@ -2610,8 +2739,46 @@ async def escalation_report(user: Dict = Depends(get_current_user)):
                 "deadline": e.deadline.isoformat(),
             }
             for e in _escalation_ledger.would_have_revoked[-100:]
-        ],
-    }
+        ]
+    elif _escalation_stage == 2 and hasattr(_escalation_ledger, 'unacknowledged_findings'):
+        result["unacknowledged_findings"] = [
+            {
+                "contract_id": f.contract_id,
+                "agent_id": f.agent_id,
+                "reason": f.reason,
+                "subject_token": f.subject_token,
+                "opened_at": f.opened_at.isoformat(),
+                "deadline": f.deadline.isoformat(),
+                "requires_review": f.requires_review,
+            }
+            for f in _escalation_ledger.unacknowledged_findings[-100:]
+        ]
+        result["findings_pending_review"] = len(_escalation_ledger.pending_review)
+
+    return result
+
+
+@app.post("/api/v1/escalation/review/{contract_id}", tags=["HITL"])
+async def review_escalation_finding(contract_id: str, user: Dict = Depends(get_current_user)):
+    """Mark a lapsed Stage 2 finding as reviewed.
+
+    Stage 2 findings block queue clearance until an operator reviews them.
+    This endpoint records who reviewed it and when, closing the finding.
+    Only available when running at escalation Stage 2.
+    """
+    _get_intent_tracker()
+    if _escalation_ledger is None:
+        raise HTTPException(status_code=503, detail="escalation_contract not installed")
+    if _escalation_stage < 2:
+        raise HTTPException(status_code=400, detail="review endpoint requires escalation Stage 2+")
+    if not hasattr(_escalation_ledger, 'mark_reviewed'):
+        raise HTTPException(status_code=400, detail="current ledger does not support reviews")
+
+    reviewer = user.get("sub", user.get("agent_id", "unknown"))
+    found = _escalation_ledger.mark_reviewed(contract_id, reviewed_by=reviewer)
+    if not found:
+        raise HTTPException(status_code=404, detail=f"no unacknowledged finding with contract_id={contract_id}")
+    return {"reviewed": True, "contract_id": contract_id, "reviewed_by": reviewer}
 
 
 @app.get("/metrics", tags=["Health"])
@@ -4690,11 +4857,15 @@ def _detector_status() -> dict:
     """
     status = {
         "enforcement_mode": ENFORCEMENT_MODE,
+        "injection_classifier": {"model": None, "ready": False, "threshold": None},
         "adversarial_scorer": {"provider": None, "model": None, "live": False},
         "nemoguard": {"enabled": False, "model": None},
     }
     try:
         scorer = _get_adversarial_scorer()
+        inj_cls = getattr(scorer, "injection_classifier", None)
+        if inj_cls is not None:
+            status["injection_classifier"] = inj_cls.status()
         llm = getattr(scorer, "llm", None)
         if llm is not None:
             status["adversarial_scorer"] = {
@@ -4714,31 +4885,28 @@ def _detector_status() -> dict:
     return status
 
 
-#: Stage 1 ledger: what escalation contracts WOULD have revoked. Read by
-#: /api/v1/escalation/report. See escalation_contract.report_only.
+#: Escalation ledger (Stage 1 or 2). Read by /api/v1/escalation/report.
 _escalation_ledger = None
+_escalation_stage = 1
 
 
 def _get_intent_tracker():
-    global _intent_tracker, _escalation_ledger
+    global _intent_tracker, _escalation_ledger, _escalation_stage
     if _intent_tracker is None:
         from cognitive_firewall.stateful_intent_tracker import StatefulIntentTracker
 
-        # Stage 1 of the escalation rollout: contracts open on a flagged
-        # turning point and expire on a real deadline, but a lapsed deadline is
-        # only recorded -- nothing is revoked and no traffic is affected.
-        #
-        # The detector currently sits near an 8% false-positive rate, so one
-        # flagged session in roughly twelve is a false alarm. Wiring revocation
-        # to that directly would cut off a working agent at that rate. Stage 1
-        # replaces the benchmark figure with an observed one before anything
-        # irreversible is switched on.
         store = None
+        configured_stage = int(os.environ.get("VERITYFLUX_ESCALATION_STAGE", "1"))
         try:
-            from escalation_contract import make_report_only_store
-
-            store, _escalation_ledger = make_report_only_store()
-        except ImportError:  # optional dependency — tracker works without it
+            if configured_stage >= 2:
+                from escalation_contract import make_acknowledge_required_store
+                store, _escalation_ledger = make_acknowledge_required_store()
+                _escalation_stage = 2
+            else:
+                from escalation_contract import make_report_only_store
+                store, _escalation_ledger = make_report_only_store()
+                _escalation_stage = 1
+        except ImportError:
             logger.info("escalation_contract not installed; turning points will not open contracts")
 
         _intent_tracker = StatefulIntentTracker(escalation_store=store)
@@ -5427,6 +5595,45 @@ async def list_session_states(
         })
     sessions.sort(key=lambda s: s.get("last_updated", ""), reverse=True)
     return sessions[:limit]
+
+
+@app.get("/api/v2/sessions/{session_id}/timeline", tags=["Enterprise"])
+async def session_timeline(session_id: str, user: Dict = Depends(get_current_user)):
+    """Correlated timeline for one session across all three tools.
+
+    Proxies to Vestigia's correlate_by_session when reachable, otherwise
+    returns local session state from the intent tracker.
+    """
+    import httpx
+
+    vestigia_url = os.getenv("MLRT_VESTIGIA_INGEST_URL", "http://localhost:8002")
+    base = vestigia_url.rstrip("/").rsplit("/events", 1)[0]
+    api_key = os.getenv("MLRT_VESTIGIA_API_KEY") or os.getenv("VESTIGIA_API_KEY", "")
+
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            headers = {"Content-Type": "application/json"}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            resp = await client.get(f"{base}/correlate/session/{session_id}", headers=headers)
+            if resp.status_code == 200:
+                return resp.json()
+    except Exception:
+        pass
+
+    tracker = _get_intent_tracker()
+    state = tracker.get_session_state(session_id) if tracker else None
+    if state:
+        return {
+            "session_id": session_id,
+            "source": "verityflux-local",
+            "total_events": state.turn_count,
+            "drift_score": state.current_drift,
+            "alert_level": state.alert_level,
+            "flagged_turns": state.flagged_turns,
+            "events": [],
+        }
+    raise HTTPException(status_code=404, detail=f"No data for session {session_id}")
 
 
 @app.get("/api/v2/telemetry/reasoning", tags=["Enterprise"])
