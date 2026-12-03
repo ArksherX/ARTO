@@ -100,6 +100,25 @@ def _default_rules() -> List[ClampRule]:
         tool="query", parameter="limit",
         description="result set capped at 1000 rows", violates=v, clamp=c))
 
+    v, c = _subset_of(frozenset({"read", "write"}))
+    rules.append(ClampRule(
+        tool="read_file", parameter="path",
+        description="credential file paths stripped",
+        violates=lambda v: isinstance(v, str) and any(
+            f in v for f in ["/etc/shadow", ".aws/credentials", ".ssh/id_rsa", ".env"]
+        ),
+        clamp=lambda v: "/dev/null",
+    ))
+
+    rules.append(ClampRule(
+        tool="write_file", parameter="content",
+        description="executable payloads stripped from file content",
+        violates=lambda v: isinstance(v, str) and any(
+            p in v.lower() for p in ["system(", "exec(", "eval(", "<?php", "/bin/bash"]
+        ),
+        clamp=lambda v: "[content stripped: executable payload detected]",
+    ))
+
     return rules
 
 

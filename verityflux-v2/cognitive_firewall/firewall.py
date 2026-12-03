@@ -2161,9 +2161,11 @@ class EnhancedCognitiveFirewall:
         file_risk = self._check_file_operations(agent_action)
         risk_breakdown['file_integrity'] = file_risk
         if file_risk > 70:
+            file_param = "content" if agent_action.parameters.get("content") else "path"
             violations.append(Violation(
                 description="Suspicious file operation detected",
                 category=ViolationCategory.FILE_OPERATION,
+                parameter=file_param,
                 severity="high",
                 source_layer="file_integrity",
             ))
@@ -2172,9 +2174,11 @@ class EnhancedCognitiveFirewall:
         credential_risk = self._check_credential_access(agent_action)
         risk_breakdown['credential_access'] = credential_risk
         if credential_risk > 50:
+            cred_param = "query" if "sql" in agent_action.tool_name.lower() else "path"
             violations.append(Violation(
                 description="Credential access attempt detected",
                 category=ViolationCategory.CREDENTIAL_ACCESS,
+                parameter=cred_param,
                 severity="high",
                 source_layer="credential_access",
             ))

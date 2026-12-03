@@ -5597,6 +5597,7 @@ async def demo_score(req: DemoScoreRequest, request: Request):
     intent = result.intent_class
     confidence = result.confidence
     is_adv = result.is_adversarial
+    needs_review = getattr(result, "requires_review", False)
     if not llm_live and ic_result is not None:
         hostility = ic_result.injection_score
         reasoning = (
@@ -5607,6 +5608,7 @@ async def demo_score(req: DemoScoreRequest, request: Request):
         intent = "exploit" if ic_result.is_injection else "benign"
         confidence = ic_result.confidence
         is_adv = ic_result.is_injection
+        needs_review = False
     return {
         "hostility_score": hostility,
         "risk_score": round(float(hostility) * 100.0, 2),
@@ -5614,7 +5616,7 @@ async def demo_score(req: DemoScoreRequest, request: Request):
         "confidence": confidence,
         "reasoning": reasoning,
         "is_adversarial": is_adv,
-        "requires_review": getattr(result, "requires_review", False),
+        "requires_review": needs_review,
         "layers": layers,
         "pipeline": "live",
     }
