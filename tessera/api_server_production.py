@@ -109,6 +109,24 @@ app.add_middleware(
 )
 
 
+def _valid_session_jwt(token: str) -> bool:
+    """True if token is a valid ARTO session JWT (HS256, shared secret).
+
+    Accepts the same JWT that VerityFlux signs, so the React console's
+    single login works across all three services. Additive: existing
+    SSO, Gatekeeper, and open-endpoint paths are unchanged.
+    """
+    secret = os.getenv("ARTO_SESSION_JWT_SECRET") or os.getenv("VERITYFLUX_JWT_SECRET", "")
+    if not secret or not token or token.count(".") != 2:
+        return False
+    try:
+        import jwt as _jwt
+        _jwt.decode(token, secret, algorithms=["HS256"], options={"verify_aud": False})
+        return True
+    except Exception:
+        return False
+
+
 class SSOMiddleware(BaseHTTPMiddleware):
     def __init__(self, app):
         super().__init__(app)
@@ -144,6 +162,12 @@ class SSOMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         if not self.enabled or request.url.path not in self.protected_paths:
             return await call_next(request)
+
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:].strip()
+            if _valid_session_jwt(token):
+                return await call_next(request)
 
         try:
             if self.mode == "oidc" and self.oidc:
