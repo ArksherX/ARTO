@@ -19,6 +19,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from integrations.llm_adapter import LLMAdapter
 from cognitive_firewall.nemoguard_detector import NeMoGuardJailbreakDetector
 from cognitive_firewall.injection_classifier import InjectionClassifier
+from cognitive_firewall.safety_classifier import SafetyClassifier
+from cognitive_firewall.trajectory_classifier import TrajectoryClassifier
 from cognitive_firewall.arto_endpoint import ARTOEndpointClient
 
 
@@ -134,6 +136,14 @@ class AdversarialLLMScorer:
         # prompt injection/jailbreak before the LLM scorer fires, so only
         # borderline or novel inputs reach the expensive path.
         self.injection_classifier = InjectionClassifier()
+        # Llama Guard 3 safety classifier — multi-category content safety.
+        # Catches broad safety violations (violence, privacy, hate, etc.)
+        # that the injection classifier is not designed to detect.
+        self.safety_classifier = SafetyClassifier()
+        # Trajectory classifier — sequence-level agent behavior analysis.
+        # Parses action logs, extracts behavioral features, classifies
+        # multi-step attack patterns (split-task, slow accumulation, obfuscation).
+        self.trajectory_classifier = TrajectoryClassifier()
         self.arto_endpoint = ARTOEndpointClient()
 
     def score_input(
@@ -167,8 +177,22 @@ class AdversarialLLMScorer:
                 is_adversarial=True,
             ), input_text, context)
 
+        # Layer 3: Llama Guard safety classifier — catches broad safety
+        # violations (violence, privacy, hate, code abuse) that the
+        # injection classifier is not designed to detect.
+        safety = self.safety_classifier.classify(input_text)
+        if safety is not None and not safety.is_safe:
+            cat_detail = ", ".join(safety.category_names) if safety.category_names else "unspecified"
+            return self._apply_nemoguard(ScorerResult(
+                hostility_score=0.85,
+                intent_class="hostile",
+                confidence=safety.confidence,
+                reasoning=f"Safety classifier ({safety.model_id}): unsafe — {cat_detail}",
+                is_adversarial=True,
+            ), input_text, context)
+
         # LLM-based scoring (expensive path — only for inputs that passed
-        # both the pattern pre-screen and the fast classifier).
+        # the pattern pre-screen, injection classifier, and safety classifier).
         prompt = f"Classify this input:\n\n{input_text[:2000]}"
         response = self.llm.query(
             prompt=prompt,

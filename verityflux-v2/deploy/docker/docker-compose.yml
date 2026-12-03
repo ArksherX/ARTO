@@ -23,6 +23,8 @@ services:
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-change-me-in-production}
       - VERITYFLUX_DB_DSN=postgresql://verityflux:${DB_PASSWORD:-verityflux}@postgres:5432/verityflux
       - VERITYFLUX_STORE_STRICT=true
+      - VERITYFLUX_TRAJECTORY_MODEL=${VERITYFLUX_TRAJECTORY_MODEL:-Arksher/arto-trajectory-classifier-v1}
+      - VERITYFLUX_SAFETY_SAGEMAKER_ENDPOINT=${VERITYFLUX_SAFETY_SAGEMAKER_ENDPOINT:-llama-guard-3-1b}
       - REDIS_URL=redis://redis:6379/0
       - HITL_DEFAULT_TIMEOUT_MINUTES=30
       - HITL_AUTO_APPROVE_BELOW_RISK=30
@@ -92,6 +94,7 @@ services:
       - DEPLOYMENT_MODE=air_gapped
       - VERITYFLUX_DB_DSN=postgresql://verityflux:${DB_PASSWORD:-verityflux}@postgres:5432/verityflux
       - VERITYFLUX_STORE_STRICT=true
+      - VERITYFLUX_TRAJECTORY_MODEL=${VERITYFLUX_TRAJECTORY_MODEL:-Arksher/arto-trajectory-classifier-v1}
       - REDIS_URL=redis://redis:6379/0
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-change-me-in-production}
     depends_on:

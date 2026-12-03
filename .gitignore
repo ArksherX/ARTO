@@ -129,3 +129,4 @@ trained_adapter_v2/
 .venv-test/
 .venv-bedrock/
 vestigia/vestigia_anchors/
+/models/

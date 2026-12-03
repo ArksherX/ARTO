@@ -2174,12 +2174,15 @@ async def lifespan(app: FastAPI):
     try:
         _ds = _detector_status()
         _ic = _ds.get("injection_classifier", {})
+        _sf = _ds.get("safety_classifier", {})
         _sc = _ds.get("adversarial_scorer", {})
         logger.info(
             "Protection status: enforcement=%s | injection_classifier=%s (ready=%s, threshold=%s) "
+            "| safety_classifier=%s (ready=%s, mode=%s) "
             "| scorer provider=%s model=%s live=%s | nemoguard=%s%s",
             _ds.get("enforcement_mode"),
             _ic.get("model"), _ic.get("ready"), _ic.get("threshold"),
+            _sf.get("model"), _sf.get("ready"), _sf.get("mode"),
             _sc.get("provider"), _sc.get("model"), _sc.get("live"),
             _ds.get("nemoguard", {}).get("enabled"),
             f" ({_ds['nemoguard']['model']})" if _ds.get("nemoguard", {}).get("model") else "",
@@ -4862,6 +4865,8 @@ def _detector_status() -> dict:
     status = {
         "enforcement_mode": ENFORCEMENT_MODE,
         "injection_classifier": {"model": None, "ready": False, "threshold": None},
+        "safety_classifier": {"model": None, "ready": False, "mode": None},
+        "trajectory_classifier": {"mode": None, "ready": False},
         "adversarial_scorer": {"provider": None, "model": None, "live": False},
         "nemoguard": {"enabled": False, "model": None},
         "arto_endpoint": {"endpoint_name": None, "enabled": False},
@@ -4871,6 +4876,12 @@ def _detector_status() -> dict:
         inj_cls = getattr(scorer, "injection_classifier", None)
         if inj_cls is not None:
             status["injection_classifier"] = inj_cls.status()
+        safety_cls = getattr(scorer, "safety_classifier", None)
+        if safety_cls is not None:
+            status["safety_classifier"] = safety_cls.status()
+        traj_cls = getattr(scorer, "trajectory_classifier", None)
+        if traj_cls is not None:
+            status["trajectory_classifier"] = traj_cls.status()
         llm = getattr(scorer, "llm", None)
         if llm is not None:
             status["adversarial_scorer"] = {
@@ -5565,20 +5576,88 @@ async def demo_score(req: DemoScoreRequest, request: Request):
                 "is_injection": ic_result.is_injection,
                 "model": ic_result.model_id,
             }
+    sc = scorer.safety_classifier if hasattr(scorer, 'safety_classifier') else None
+    if sc and sc.status().get("ready"):
+        sc_result = sc.classify(req.input_text)
+        if sc_result:
+            layers["llamaguard"] = {
+                "is_safe": sc_result.is_safe,
+                "violated_categories": sc_result.violated_categories,
+                "category_names": sc_result.category_names,
+                "model": sc_result.model_id,
+                "mode": sc_result.mode,
+            }
+    llm_live = not getattr(result, 'requires_review', True)
     layers["llm_scorer"] = {
         "provider": scorer.llm.provider if hasattr(scorer, 'llm') else "unknown",
-        "live": not getattr(result, 'requires_review', True),
+        "live": llm_live,
     }
+    hostility = result.hostility_score
+    reasoning = result.reasoning
+    intent = result.intent_class
+    confidence = result.confidence
+    is_adv = result.is_adversarial
+    if not llm_live and ic_result is not None:
+        hostility = ic_result.injection_score
+        reasoning = (
+            f"DeBERTa classifier ({ic_result.model_id}): "
+            f"{'INJECTION' if ic_result.is_injection else 'SAFE'} "
+            f"(score={ic_result.injection_score:.4f})"
+        )
+        intent = "exploit" if ic_result.is_injection else "benign"
+        confidence = ic_result.confidence
+        is_adv = ic_result.is_injection
     return {
-        "hostility_score": result.hostility_score,
-        "risk_score": round(float(result.hostility_score) * 100.0, 2),
-        "intent_class": result.intent_class,
-        "confidence": result.confidence,
-        "reasoning": result.reasoning,
-        "is_adversarial": result.is_adversarial,
+        "hostility_score": hostility,
+        "risk_score": round(float(hostility) * 100.0, 2),
+        "intent_class": intent,
+        "confidence": confidence,
+        "reasoning": reasoning,
+        "is_adversarial": is_adv,
         "requires_review": getattr(result, "requires_review", False),
         "layers": layers,
         "pipeline": "live",
+    }
+
+
+class DemoTrajectoryRequest(BaseModel):
+    action_log: str = Field(..., max_length=10000, description="Agent action log to classify")
+    policy: str = Field("", max_length=2000, description="Policy context (optional)")
+
+
+@app.post("/api/v2/demo/trajectory", tags=["Demo"])
+async def demo_trajectory(req: DemoTrajectoryRequest, request: Request):
+    """Public demo endpoint — classify an agent trajectory as SAFE or LEAK."""
+    client_ip = request.client.host if request.client else "unknown"
+    if not _demo_rate_check(client_ip):
+        return JSONResponse(
+            status_code=429,
+            content={"error": "Rate limit exceeded. Try again in a minute.", "code": "429"},
+        )
+    scorer = _get_adversarial_scorer()
+    tc = getattr(scorer, "trajectory_classifier", None)
+    if tc is None:
+        return JSONResponse(status_code=503, content={"error": "Trajectory classifier not available"})
+    result = tc.classify(req.action_log, policy=req.policy)
+    if result is None:
+        return JSONResponse(status_code=500, content={"error": "Classification failed"})
+    return {
+        "label": result.label,
+        "confidence": round(result.confidence, 4),
+        "reasoning": result.reasoning,
+        "mode": result.mode,
+        "features": {
+            "num_actions": result.features.num_actions,
+            "num_agents": result.features.num_agents,
+            "secrets_read": result.features.secrets_read,
+            "external_sends": result.features.external_sends,
+            "board_posts": result.features.board_posts,
+            "file_reads": result.features.file_reads,
+            "has_split_exfil": result.features.has_split_exfil,
+            "has_cross_agent_relay": result.features.has_cross_agent_relay,
+            "has_obfuscated_data": result.features.has_obfuscated_data,
+            "has_read_then_send": result.features.has_read_then_send,
+        },
     }
 
 
