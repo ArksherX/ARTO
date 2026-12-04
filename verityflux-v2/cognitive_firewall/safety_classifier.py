@@ -166,7 +166,11 @@ class SafetyClassifier:
             prompt = self._build_prompt(text, role)
             payload = json.dumps({
                 "inputs": prompt,
-                "parameters": {"max_new_tokens": 50, "temperature": 0.01},
+                "parameters": {
+                    "max_new_tokens": 50,
+                    "temperature": 0.01,
+                    "return_full_text": False,
+                },
             })
             resp = runtime.invoke_endpoint(
                 EndpointName=endpoint_name,
@@ -201,7 +205,7 @@ class SafetyClassifier:
         prompt = self._build_prompt(text, role)
         payload = json.dumps({
             "inputs": prompt,
-            "parameters": {"max_new_tokens": 50, "temperature": 0.0},
+            "parameters": {"max_new_tokens": 50, "temperature": 0.0, "return_full_text": False},
         }).encode()
 
         try:

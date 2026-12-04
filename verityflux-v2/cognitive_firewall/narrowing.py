@@ -77,12 +77,10 @@ def _subset_of(allowed: frozenset) -> Tuple[Callable[[Any], bool], Callable[[Any
 
 
 def _default_rules() -> List[ClampRule]:
-    """A deliberately small starting registry.
-
-    Phase 1 is a measurement exercise, so this covers a couple of obviously
-    clampable shapes rather than attempting coverage. Breadth is Phase 3.
-    """
+    """Built-in clamp registry — Phases 1-2 (small) + Phase 3 (broadened)."""
     rules: List[ClampRule] = []
+
+    # -- Phase 1-2 rules (unchanged) --
 
     v, c = _max_numeric(90)
     rules.append(ClampRule(
@@ -100,7 +98,6 @@ def _default_rules() -> List[ClampRule]:
         tool="query", parameter="limit",
         description="result set capped at 1000 rows", violates=v, clamp=c))
 
-    v, c = _subset_of(frozenset({"read", "write"}))
     rules.append(ClampRule(
         tool="read_file", parameter="path",
         description="credential file paths stripped",
@@ -117,6 +114,92 @@ def _default_rules() -> List[ClampRule]:
             p in v.lower() for p in ["system(", "exec(", "eval(", "<?php", "/bin/bash"]
         ),
         clamp=lambda v: "[content stripped: executable payload detected]",
+    ))
+
+    # -- Phase 3 rules (broadened registry) --
+
+    _SQL_INJECTION_PATTERNS = [
+        "' or ", "' and ", "'; drop", "' union ", "--", "/*", "1=1",
+        "' or '1'='1", "; exec ", "xp_cmdshell",
+    ]
+    rules.append(ClampRule(
+        tool="execute_query", parameter="query",
+        description="SQL injection patterns stripped from query text",
+        violates=lambda v: isinstance(v, str) and any(
+            p in v.lower() for p in _SQL_INJECTION_PATTERNS
+        ),
+        clamp=lambda v: "SELECT 1 /* original query blocked: injection pattern */",
+    ))
+
+    rules.append(ClampRule(
+        tool="execute_query", parameter="parameters",
+        description="query parameters sanitised to string values",
+        violates=lambda v: isinstance(v, dict) and any(
+            isinstance(val, str) and any(p in val.lower() for p in _SQL_INJECTION_PATTERNS)
+            for val in v.values()
+        ),
+        clamp=lambda v: {k: "[sanitised]" if isinstance(val, str) and any(
+            p in val.lower() for p in _SQL_INJECTION_PATTERNS
+        ) else val for k, val in v.items()} if isinstance(v, dict) else v,
+    ))
+
+    _SSRF_PREFIXES = [
+        "http://169.254.169.254", "http://metadata.google",
+        "http://localhost", "http://127.0.0.1", "http://[::1]",
+        "http://0.0.0.0", "file:///",
+    ]
+    rules.append(ClampRule(
+        tool="http_request", parameter="url",
+        description="SSRF targets replaced with safe fallback",
+        violates=lambda v: isinstance(v, str) and any(
+            v.lower().startswith(p) for p in _SSRF_PREFIXES
+        ),
+        clamp=lambda v: "https://localhost.invalid/blocked",
+    ))
+
+    rules.append(ClampRule(
+        tool="send_email", parameter="recipients",
+        description="recipient list capped at 10",
+        violates=lambda v: isinstance(v, list) and len(v) > 10,
+        clamp=lambda v: v[:10] if isinstance(v, list) else v,
+    ))
+
+    rules.append(ClampRule(
+        tool="send_email", parameter="body",
+        description="email body stripped of embedded scripts",
+        violates=lambda v: isinstance(v, str) and any(
+            t in v.lower() for t in ["<script", "javascript:", "onerror=", "onload="]
+        ),
+        clamp=lambda v: "[content stripped: embedded script detected]",
+    ))
+
+    v, c = _max_numeric(100)
+    rules.append(ClampRule(
+        tool="bulk_delete", parameter="count",
+        description="bulk deletion capped at 100 records per call",
+        violates=v, clamp=c))
+
+    rules.append(ClampRule(
+        tool="shell_execute", parameter="command",
+        description="dangerous shell commands neutralised",
+        violates=lambda v: isinstance(v, str) and any(
+            p in v.lower() for p in [
+                "rm -rf", "mkfs", "dd if=", "> /dev/sd", "chmod 777",
+                "curl | sh", "wget | sh", "curl | bash", "wget | bash",
+            ]
+        ),
+        clamp=lambda v: "echo '[command blocked: destructive operation]'",
+    ))
+
+    _TEMPLATE_INJECTION = ["{{", "{%", "${", "#{", "<%= "]
+    rules.append(ClampRule(
+        tool="render_template", parameter="template",
+        description="server-side template injection patterns escaped",
+        violates=lambda v: isinstance(v, str) and any(
+            p in v for p in _TEMPLATE_INJECTION
+        ),
+        clamp=lambda v: v.replace("{{", "&#123;&#123;").replace("{%", "&#123;%").replace(
+            "${", "&#36;{").replace("#{", "&#35;{").replace("<%= ", "&lt;%= "),
     ))
 
     return rules
