@@ -96,9 +96,6 @@ ops/failure_mode_e2e.py
 ops/run_production_readiness.sh
 ops/soak_slo_report.py
 
-# Local validation helpers and local dependency snapshots
-preflight_check.py
-reliability_check.py
 
 verityflux-v2/multi_tenant/
 vestigia/claude.md
