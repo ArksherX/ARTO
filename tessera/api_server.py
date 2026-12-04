@@ -64,7 +64,7 @@ import uuid
 from fastapi import FastAPI, HTTPException, Header, Request
 from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, Any, Dict, List
 import uvicorn
 
@@ -650,6 +650,51 @@ def _require_agent_or_admin(authorization: Optional[str], agent_id: str) -> None
     raise HTTPException(403, "Token does not authorize this agent")
 
 
+_AGENT_PROOF_WINDOW_SECONDS = 300
+_agent_proof_nonces = None
+
+
+def _is_admin(authorization: Optional[str]) -> bool:
+    if not authorization or not authorization.startswith("Bearer "):
+        return False
+    provided = authorization.removeprefix("Bearer ")
+    return hmac.compare_digest(provided, ADMIN_KEY or "") or _valid_session_jwt(provided)
+
+
+def _require_register_auth(authorization: Optional[str]) -> None:
+    """Operators register agents: admin required in production, or when opted in."""
+    if _strict_prod_mode() or _registration_auth_required():
+        verify_admin(authorization)
+
+
+def _agent_proof_required() -> bool:
+    return (_strict_prod_mode() or _registration_auth_required()
+            or os.getenv("TESSERA_REQUIRE_AGENT_PROOF", "false").lower() in ("1", "true", "yes"))
+
+
+def _check_token_request_auth(agent_id: str, tool: str, proof: Optional["AgentProof"],
+                              authorization: Optional[str]) -> None:
+    """An agent gets a token only by proving it holds its registered key (or via admin)."""
+    global _agent_proof_nonces
+    if not _agent_proof_required() or _is_admin(authorization):
+        return
+    if proof is None:
+        raise HTTPException(401, "agent_proof required")
+    if abs(time.time() - int(proof.timestamp)) > _AGENT_PROOF_WINDOW_SECONDS:
+        raise HTTPException(401, "agent_proof expired")
+    from tessera.agent_keys import token_request_payload
+    payload = token_request_payload(agent_id, tool, int(proof.timestamp), proof.nonce)
+    result = registry.verify_action_signature(agent_id, payload, proof.signature, proof.key_id)
+    if not result.get("valid"):
+        raise HTTPException(401, "agent_proof invalid")
+    if _agent_proof_nonces is None:
+        from tessera.token_replay_cache import TokenReplayCache
+        _agent_proof_nonces = TokenReplayCache()
+    if not _agent_proof_nonces.check_and_store(f"agent-proof:{agent_id}:{proof.nonce}",
+                                               2 * _AGENT_PROOF_WINDOW_SECONDS):
+        raise HTTPException(401, "agent_proof replayed")
+
+
 def _registration_auth_required() -> bool:
     return os.getenv("TESSERA_REQUIRE_REGISTRATION_AUTH", "false").lower() in ("1", "true", "yes")
 
@@ -794,7 +839,7 @@ class AgentRegisterRequest(BaseModel):
 @app.post("/agents/register")
 def register_agent(req: AgentRegisterRequest, authorization: Optional[str] = Header(None)):
     """Register a new agent or update an existing one (idempotent)."""
-    _require_registration_auth(authorization)
+    _require_register_auth(authorization)
     try:
         agent = registry.register_agent(
             agent_id=req.agent_id,
@@ -1065,7 +1110,15 @@ def sign_action(agent_id: str, req: SignActionRequest, authorization: Optional[s
 # TOKENS
 # ============================================================================
 
+class AgentProof(BaseModel):
+    timestamp: int
+    nonce: str = Field(min_length=16, max_length=128)
+    signature: str = Field(max_length=512)
+    key_id: Optional[str] = None
+
+
 class TokenRequest(BaseModel):
+    agent_proof: Optional[AgentProof] = None
     agent_id: str
     tool: Optional[str] = None
     tool_name: Optional[str] = None
@@ -1082,7 +1135,7 @@ class TokenRequest(BaseModel):
 def request_token(req: TokenRequest, request: Request, _: bool = Header(None),
                   authorization: Optional[str] = Header(None)):
     """Generate token"""
-    _require_registration_auth(authorization)
+    _check_token_request_auth(req.agent_id, req.tool or req.tool_name or "", req.agent_proof, authorization)
     try:
         requested_tool = req.tool or req.tool_name
         if not requested_tool:

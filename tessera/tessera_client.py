@@ -24,10 +24,19 @@ logger = logging.getLogger(__name__)
 class TesseraClient:
     """Automatic Tessera IAM client for AI agents"""
     
-    def __init__(self, api_url: str, api_key: str, agent_id: str):
+    def __init__(self, api_url: str, api_key: str, agent_id: str,
+                 agent_private_key_pem: Optional[str] = None):
+        """agent_private_key_pem: this agent's registered Ed25519 key. When set (or
+        TESSERA_AGENT_PRIVATE_KEY_PATH points at it), token requests carry an
+        agent_proof, so the agent never needs Tessera's admin key."""
         self.api_url = api_url.rstrip('/')
         self.api_key = api_key
         self.agent_id = agent_id
+        key_path = os.getenv("TESSERA_AGENT_PRIVATE_KEY_PATH", "")
+        if agent_private_key_pem is None and key_path:
+            with open(key_path, "r", encoding="utf-8") as fh:
+                agent_private_key_pem = fh.read()
+        self._agent_private_key_pem = agent_private_key_pem
         self.token_cache = {}
         self.session_token_cache = {}
         self.session_token_ttl_seconds = int(os.getenv("TESSERA_SESSION_TOKEN_TTL_SECONDS", "300"))
@@ -66,6 +75,9 @@ class TesseraClient:
             "memory_state": memory_state,
             "client_public_key": self.client_public_key
         }
+        if self._agent_private_key_pem:
+            from tessera.agent_keys import sign_token_request
+            payload["agent_proof"] = sign_token_request(self._agent_private_key_pem, self.agent_id, tool)
         
         try:
             logger.info(f"🔑 Requesting token for {self.agent_id} / {tool}")

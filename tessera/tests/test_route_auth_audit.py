@@ -25,10 +25,12 @@ AUTH_MARKERS = (
 
 # Write routes whose auth is conditional by design. Each needs a reason.
 CONDITIONAL = {
-    # Agent self-registration and token issuance for the demo flow. Gated by
-    # TESSERA_REQUIRE_REGISTRATION_AUTH (default off); turn it on in production.
-    "/agents/register": "_require_registration_auth(",
-    "/tokens/request": "_require_registration_auth(",
+    # Operators register agents: admin required in production mode (or when
+    # TESSERA_REQUIRE_REGISTRATION_AUTH is set); open in dev for the demo flow.
+    "/agents/register": "_require_register_auth(",
+    # An agent proves it holds its registered Ed25519 key (agent_proof), or the
+    # caller is admin. Required in production mode / TESSERA_REQUIRE_AGENT_PROOF.
+    "/tokens/request": "_check_token_request_auth(",
 }
 
 ADMIN_ONLY = [

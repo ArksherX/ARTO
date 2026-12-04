@@ -109,6 +109,43 @@
         "title": "AccessValidate",
         "type": "object"
       },
+      "AgentProof": {
+        "properties": {
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          },
+          "nonce": {
+            "maxLength": 128,
+            "minLength": 16,
+            "title": "Nonce",
+            "type": "string"
+          },
+          "signature": {
+            "maxLength": 512,
+            "title": "Signature",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "timestamp",
+          "nonce",
+          "signature"
+        ],
+        "title": "AgentProof",
+        "type": "object"
+      },
       "AgentRegisterRequest": {
         "properties": {
           "agent_id": {
@@ -550,6 +587,16 @@
           "agent_id": {
             "title": "Agent Id",
             "type": "string"
+          },
+          "agent_proof": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentProof"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "client_jwk": {
             "anyOf": [

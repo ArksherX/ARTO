@@ -3,7 +3,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Any, Tuple
+from typing import Optional, Dict, Any, Tuple
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization
@@ -76,3 +76,33 @@ def load_or_create_root_key(path: Path) -> Dict[str, Any]:
 def sign_public_key(root_private_pem: str, agent_public_pem: str) -> str:
     payload = {"public_key": agent_public_pem}
     return sign_payload(root_private_pem, payload)
+
+
+TOKEN_REQUEST_PURPOSE = "tessera.token_request.v1"
+
+
+def token_request_payload(agent_id: str, tool: str, timestamp: int, nonce: str) -> Dict[str, Any]:
+    """The exact payload an agent signs to request a token for itself."""
+    return {
+        "purpose": TOKEN_REQUEST_PURPOSE,
+        "agent_id": agent_id,
+        "tool": tool,
+        "timestamp": int(timestamp),
+        "nonce": nonce,
+    }
+
+
+def sign_token_request(private_key_pem: str, agent_id: str, tool: str,
+                       key_id: Optional[str] = None) -> Dict[str, Any]:
+    """Build the agent_proof for POST /tokens/request with the agent's own key."""
+    import secrets
+    import time
+
+    timestamp = int(time.time())
+    nonce = secrets.token_urlsafe(18)
+    return {
+        "timestamp": timestamp,
+        "nonce": nonce,
+        "key_id": key_id,
+        "signature": sign_payload(private_key_pem, token_request_payload(agent_id, tool, timestamp, nonce)),
+    }
