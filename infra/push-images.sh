@@ -5,7 +5,7 @@ set -euo pipefail
 # Run: bash infra/push-images.sh
 
 REGION="eu-west-1"
-ACCOUNT="AWS_ACCOUNT_ID"
+ACCOUNT="${AWS_ACCOUNT_ID:-$(aws sts get-caller-identity --query Account --output text)}"
 REGISTRY="${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com"
 
 echo "=== ARTO Container Build & Push ==="

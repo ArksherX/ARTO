@@ -10,7 +10,7 @@ VPC="vpc-05e187c196e861220"
 SUBNET_A="subnet-0a4c81b12653837df"
 SUBNET_B="subnet-00d3513997e72d43e"
 SUBNET_C="subnet-0bb7ad1a68061e521"
-ACCOUNT="AWS_ACCOUNT_ID"
+ACCOUNT="${AWS_ACCOUNT_ID:-$(aws sts get-caller-identity --query Account --output text)}"
 
 echo "=== ARTO AWS Infrastructure Setup ==="
 echo "Region: $REGION | Account: $ACCOUNT"

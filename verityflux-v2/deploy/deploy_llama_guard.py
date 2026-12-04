@@ -17,7 +17,7 @@ import time
 import boto3
 
 REGION = "eu-west-1"
-ROLE_ARN = "arn:aws:iam::AWS_ACCOUNT_ID:role/arto-sagemaker-execution-role"
+ROLE_NAME = "arto-sagemaker-execution-role"
 
 MODEL_ID = "meta-llama/Llama-Guard-3-1B"
 ENDPOINT_NAME = "llama-guard-3-1b"
@@ -40,6 +40,12 @@ def _exists(fn, **kwargs):
         return False
 
 
+def _role_arn() -> str:
+    import os
+    account = os.getenv("AWS_ACCOUNT_ID") or boto3.client("sts").get_caller_identity()["Account"]
+    return f"arn:aws:iam::{account}:role/{ROLE_NAME}"
+
+
 def deploy(sm):
     # --- Model ---
     if _exists(sm.describe_model, ModelName=MODEL_NAME):
@@ -59,7 +65,7 @@ def deploy(sm):
                     "MAX_BATCH_TOTAL_TOKENS": "8192",
                 },
             },
-            ExecutionRoleArn=ROLE_ARN,
+            ExecutionRoleArn=_role_arn(),
         )
         print(f"  Model created.")
 

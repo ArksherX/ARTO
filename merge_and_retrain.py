@@ -149,7 +149,7 @@ def main():
     print("\n=== Done ===")
     print(f"Output: {OUT_DIR}")
     print("Next: upload to S3 and launch v2 training job")
-    print("  aws s3 sync", str(OUT_DIR), "s3://arto-training-AWS_ACCOUNT_ID/adaption/v2/")
+    print("  aws s3 sync", str(OUT_DIR), "s3://arto-training-<account-id>/adaption/v2/")
     print("  python sagemaker_train.py launch --version v2")
 
 

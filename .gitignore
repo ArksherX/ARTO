@@ -130,3 +130,14 @@ trained_adapter_v2/
 .venv-bedrock/
 vestigia/vestigia_anchors/
 /models/
+
+# Proprietary data: training sets, held-out evals, attack results, Adaption internals.
+# Kept locally, never published (this repo is public).
+/adaption_datasets/
+/multiturn_datasets/
+/eval_results/ood_eval_set.jsonl
+/redteam_harness/results/
+/redteam_harness/REPORT.md
+/adaption_invent_prompts.md
+/adaption_invent_manifest.json
+/autoscientist_run.json

@@ -15,8 +15,9 @@ from datetime import datetime
 import boto3
 
 REGION = os.getenv("AWS_DEFAULT_REGION", "eu-west-1")
-ROLE_ARN = "arn:aws:iam::AWS_ACCOUNT_ID:role/arto-sagemaker-execution-role"
-BUCKET = "arto-training-AWS_ACCOUNT_ID"
+ACCOUNT_ID = os.getenv("AWS_ACCOUNT_ID") or boto3.client("sts").get_caller_identity()["Account"]
+ROLE_ARN = f"arn:aws:iam::{ACCOUNT_ID}:role/arto-sagemaker-execution-role"
+BUCKET = f"arto-training-{ACCOUNT_ID}"
 S3_PREFIX = "adaption"
 
 # HuggingFace DLC images for eu-west-1

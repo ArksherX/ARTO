@@ -6,7 +6,7 @@ set -euo pipefail
 # Usage: bash infra/deploy-ecs.sh
 
 REGION="eu-west-1"
-ACCOUNT="AWS_ACCOUNT_ID"
+ACCOUNT="${AWS_ACCOUNT_ID:-$(aws sts get-caller-identity --query Account --output text)}"
 REGISTRY="${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com"
 CLUSTER="arto"
 ECS_SG="sg-03157947b3bfe5b32"
