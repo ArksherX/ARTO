@@ -316,7 +316,7 @@ def scenario_1():
 
         # Step 7: Revoke token
         if jti:
-            code, body = post(f"{TESSERA_URL}/tokens/revoke", {"jti": jti, "reason": "e2e test cleanup"})
+            code, body = post(f"{TESSERA_URL}/tokens/revoke", {"jti": jti, "reason": "e2e test cleanup"}, headers=tessera_headers())
             sc.step("Revoke token",
                     code == 200 and isinstance(body, dict) and body.get("revoked") is True,
                     f"status={code}")
@@ -451,7 +451,7 @@ def scenario_2():
 
         # Step 7: Revoke agent's token
         if jti:
-            code, body = post(f"{TESSERA_URL}/tokens/revoke", {"jti": jti, "reason": "attack detected"})
+            code, body = post(f"{TESSERA_URL}/tokens/revoke", {"jti": jti, "reason": "attack detected"}, headers=tessera_headers())
             sc.step("Revoke agent token",
                     code == 200 and isinstance(body, dict) and body.get("revoked") is True,
                     f"status={code}")
@@ -563,7 +563,7 @@ def scenario_3():
 
         # Step 5: Revoke parent token → delegated token should fail
         if parent_jti:
-            code, body = post(f"{TESSERA_URL}/tokens/revoke", {"jti": parent_jti, "reason": "e2e test"})
+            code, body = post(f"{TESSERA_URL}/tokens/revoke", {"jti": parent_jti, "reason": "e2e test"}, headers=tessera_headers())
             revoked = code == 200 and isinstance(body, dict) and body.get("revoked") is True
             sc.step("Revoke parent token",
                     revoked,

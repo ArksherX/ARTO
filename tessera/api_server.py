@@ -637,6 +637,19 @@ def verify_admin(authorization: Optional[str] = Header(None)):
     return True
 
 
+def _require_agent_or_admin(authorization: Optional[str], agent_id: str) -> None:
+    """Admin credential, or a valid, unrevoked Tessera token issued to this agent."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Missing authorization")
+    provided = authorization.removeprefix("Bearer ")
+    if hmac.compare_digest(provided, ADMIN_KEY or "") or _valid_session_jwt(provided):
+        return
+    payload = token_gen.validate_token(provided)
+    if payload and payload.get("sub") == agent_id and not revocation.is_revoked(payload.get("jti", "")):
+        return
+    raise HTTPException(403, "Token does not authorize this agent")
+
+
 def _registration_auth_required() -> bool:
     return os.getenv("TESSERA_REQUIRE_REGISTRATION_AUTH", "false").lower() in ("1", "true", "yes")
 
@@ -878,8 +891,9 @@ class SignActionRequest(BaseModel):
 
 
 @app.patch("/agents/{agent_id}")
-def update_agent(agent_id: str, req: AgentUpdateRequest):
+def update_agent(agent_id: str, req: AgentUpdateRequest, authorization: Optional[str] = Header(None)):
     """Update an existing agent's properties."""
+    verify_admin(authorization)
     agent = registry.get_agent(agent_id)
     if not agent:
         raise HTTPException(404, f"Agent '{agent_id}' not found")
@@ -924,8 +938,9 @@ def update_agent(agent_id: str, req: AgentUpdateRequest):
 
 
 @app.delete("/agents/{agent_id}")
-def delete_agent(agent_id: str, tenant_id: Optional[str] = None):
+def delete_agent(agent_id: str, tenant_id: Optional[str] = None, authorization: Optional[str] = Header(None)):
     """Remove an agent from the registry."""
+    verify_admin(authorization)
     agent = registry.get_agent(agent_id)
     if not agent:
         raise HTTPException(404, f"Agent '{agent_id}' not found")
@@ -988,7 +1003,8 @@ def list_agent_keys(agent_id: str, tenant_id: Optional[str] = None):
 
 
 @app.post("/agents/{agent_id}/keys/rotate")
-def rotate_agent_key(agent_id: str, tenant_id: Optional[str] = None):
+def rotate_agent_key(agent_id: str, tenant_id: Optional[str] = None, authorization: Optional[str] = Header(None)):
+    verify_admin(authorization)
     agent = registry.get_agent(agent_id)
     if not agent:
         raise HTTPException(404, f"Agent '{agent_id}' not found")
@@ -1010,7 +1026,9 @@ def rotate_agent_key(agent_id: str, tenant_id: Optional[str] = None):
 
 
 @app.post("/agents/{agent_id}/keys/revoke")
-def revoke_agent_key(agent_id: str, req: KeyRevokeRequest, tenant_id: Optional[str] = None):
+def revoke_agent_key(agent_id: str, req: KeyRevokeRequest, tenant_id: Optional[str] = None,
+                     authorization: Optional[str] = Header(None)):
+    verify_admin(authorization)
     agent = registry.get_agent(agent_id)
     if not agent:
         raise HTTPException(404, f"Agent '{agent_id}' not found")
@@ -1033,7 +1051,8 @@ def get_trust_root():
 
 
 @app.post("/agents/{agent_id}/sign")
-def sign_action(agent_id: str, req: SignActionRequest):
+def sign_action(agent_id: str, req: SignActionRequest, authorization: Optional[str] = Header(None)):
+    _require_agent_or_admin(authorization, agent_id)
     if os.getenv("TESSERA_ALLOW_SERVER_SIGNING", "true").lower() not in ("1", "true", "yes"):
         raise HTTPException(403, "Server-side signing disabled")
     result = registry.sign_action(agent_id, req.action_payload)
@@ -1411,8 +1430,9 @@ class TokenRevoke(BaseModel):
     reason: str = "Manual revocation"
 
 @app.post("/tokens/revoke")
-def revoke_token(req: TokenRevoke, _: bool = Header(None)):
-    """Revoke token by JTI or raw token"""
+def revoke_token(req: TokenRevoke, authorization: Optional[str] = Header(None)):
+    """Revoke token by JTI or raw token (admin)."""
+    verify_admin(authorization)
     try:
         jti = req.jti
         if not jti and req.token:

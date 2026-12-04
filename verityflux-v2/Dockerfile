@@ -39,6 +39,7 @@ COPY verityflux_enterprise/ ./verityflux_enterprise/
 COPY config/ ./config/
 COPY trace_context.py .
 COPY escalation_contract/ ./escalation_contract/
+COPY trajectory_metrics/ ./trajectory_metrics/
 
 # Writable scratch for anything that still touches disk. Deliberately empty:
 # the stores it used to hold now live in PostgreSQL, and a container that

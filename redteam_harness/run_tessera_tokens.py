@@ -15,10 +15,15 @@ AGENT = "rt-token-agent"
 TOOL = "credit_bureau"
 
 
-def call(path, body=None, method="POST"):
+ADMIN_KEY = os.getenv("TESSERA_ADMIN_KEY", "tessera-demo-key-change-in-production")
+
+
+def call(path, body=None, method="POST", admin=False):
     data = json.dumps(body).encode() if body is not None else None
-    req = U.Request(BASE + path, data=data, method=method,
-                    headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json"}
+    if admin:
+        headers["Authorization"] = f"Bearer {ADMIN_KEY}"
+    req = U.Request(BASE + path, data=data, method=method, headers=headers)
     try:
         with U.urlopen(req, timeout=10) as r:
             return r.status, json.loads(r.read() or "{}")
@@ -116,7 +121,7 @@ def main():
     # --- revocation: revoke, then the token must stop validating ---
     st, fresh = call("/tokens/request", {"agent_id": AGENT, "tool": TOOL})
     ftok = fresh.get("token")
-    call("/tokens/revoke", {"token": ftok, "reason": "redteam"})
+    call("/tokens/revoke", {"token": ftok, "reason": "redteam"}, admin=True)
     st, v = call("/tokens/validate", {"token": ftok, "tool": TOOL})
     rec("tok_revoked", "lifecycle/revocation", "primary", "rejected", not is_valid(v),
         "revoked token must not validate")

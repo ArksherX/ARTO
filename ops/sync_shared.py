@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # (source package dir, destination dir)
 VENDORED = [
     (ROOT / "escalation_contract" / "escalation_contract", ROOT / "verityflux-v2" / "escalation_contract"),
+    (ROOT / "trajectory_metrics" / "trajectory_metrics", ROOT / "verityflux-v2" / "trajectory_metrics"),
 ]
 
 

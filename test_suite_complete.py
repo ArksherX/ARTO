@@ -351,7 +351,7 @@ def section_b():
 
     # 12. Revoke token by JTI
     if jti2:
-        code, body = post(f"{TESSERA_URL}/tokens/revoke", {"jti": jti2, "reason": "test revoke"})
+        code, body = post(f"{TESSERA_URL}/tokens/revoke", {"jti": jti2, "reason": "test revoke"}, headers=tessera_headers())
         s.record("Revoke by JTI", code == 200 and body.get("revoked") is True, f"status={code}")
         # Validate revoked token
         if token2:
@@ -364,7 +364,7 @@ def section_b():
     code, body = request_token(TEST_AGENT_ID, "read_file", duration_minutes=5)
     raw_token = body.get("token") if isinstance(body, dict) else None
     if raw_token:
-        code, body = post(f"{TESSERA_URL}/tokens/revoke", {"token": raw_token, "reason": "test raw revoke"})
+        code, body = post(f"{TESSERA_URL}/tokens/revoke", {"token": raw_token, "reason": "test raw revoke"}, headers=tessera_headers())
         s.record("Revoke by raw token", code == 200 and body.get("revoked") is True, f"status={code}")
     else:
         s.record("Revoke by raw token", False, "no token")
@@ -1081,7 +1081,7 @@ def section_l():
         token_str = body.get("token")
         jti = body.get("jti")
     if jti:
-        code, body = post(f"{TESSERA_URL}/tokens/revoke", {"jti": jti, "reason": "cross-plane test"})
+        code, body = post(f"{TESSERA_URL}/tokens/revoke", {"jti": jti, "reason": "cross-plane test"}, headers=tessera_headers())
         s.record("Revoke→event logged", code == 200 and body.get("revoked") is True, f"status={code}")
     else:
         s.record("Revoke→event logged", False, "no JTI")

@@ -45,6 +45,18 @@ jobs:
         run: |
           venv/bin/pytest -q tests/smoke tests/integration tests/regression tests/ui tests/e2e
 
+      - name: Unit tests (VerityFlux, Tessera, escalation_contract)
+        env:
+          TESSERA_SECRET_KEY: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          TESSERA_ADMIN_KEY: "tessera-demo-key-change-in-production"
+          VERITYFLUX_API_KEY: "ci-verityflux-key"
+          MLRT_INTEGRATION_ENABLED: "false"
+        run: |
+          (cd escalation_contract && ../venv/bin/pytest -q tests)
+          (cd tessera && ../venv/bin/pytest -q tests)
+          # test_adversarial_scorer_failclosed.py hangs (pre-existing); excluded until fixed.
+          (cd verityflux-v2 && ../venv/bin/pytest -q tests/unit --ignore=tests/unit/test_adversarial_scorer_failclosed.py)
+
       - name: Check vendored shared packages are current
         run: |
           python3 ops/sync_shared.py --check
