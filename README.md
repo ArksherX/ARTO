@@ -1,18 +1,45 @@
+<p align="center">
+  <img src="docs/assets/arto-banner.png" alt="ARTONexa: security infrastructure for agentic AI. Tessera, VerityFlux, Vestigia." width="100%">
+</p>
+
+<p align="center">
+  <a href="https://demo.artonexa.com"><img alt="Live demo" src="https://img.shields.io/badge/live_demo-demo.artonexa.com-6E5CF7?style=flat-square"></a>
+  <a href="QUICKSTART.md"><img alt="10-minute quickstart" src="https://img.shields.io/badge/quickstart-10_min-3FB98A?style=flat-square"></a>
+  <a href="https://youtu.be/5SfjVTf6Qg4"><img alt="Demo video" src="https://img.shields.io/badge/video-fintech_walkthrough-F04852?style=flat-square&logo=youtube&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: BSL 1.1" src="https://img.shields.io/badge/license-BSL_1.1-58A6E6?style=flat-square"></a>
+  <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-0B0E16?style=flat-square&logo=python&logoColor=white">
+</p>
+
 # ARTO Security Framework
 
-Local-first security suite for agentic AI systems, composed of:
-- **Tessera** — identity & access control (JWT/DPoP, revocation, RBAC/SSO)
-- **Vestigia** — tamper‑evident audit & forensics (ledger, SIEM/OTel)
-- **VerityFlux v2** — verification/scanning (OWASP-style detectors, policy validation, runtime firewall)
+**Identity, enforcement and evidence for AI agents, as one control loop.** ARTO stops what
+per-request filters miss: the multi-turn hijack that looks harmless one message at a time,
+the agent acting outside its delegated scope, the action nobody can prove happened.
 
-Supports **standalone runs**, **opt-in integration**, and a **local Docker Compose stack**.
+| | Component | What it does |
+|---|---|---|
+| 🔑 | **[Tessera](tessera/)** | Agent identity and access. Short-lived JWT/DPoP tokens, issued only to agents that prove they hold their own registered Ed25519 key; delegation with narrowed scopes, revocation, RBAC/SSO. |
+| 🛡️ | **[VerityFlux](verityflux-v2/)** | Runtime enforcement. Cognitive firewall, trajectory-level escalation detection, Llama Guard safety layer, OWASP-style scanning, parameter narrowing, per-tenant escalation contracts. |
+| 📜 | **[Vestigia](vestigia/)** | Tamper-evident evidence. Hash-chained audit ledger, forensics, SIEM/OTel export. |
+
+```mermaid
+flowchart LR
+    A([AI agent]) -->|"signed token request"| T[Tessera<br/>identity]
+    T -->|"scoped, key-bound token"| A
+    A -->|"actions + reasoning"| V[VerityFlux<br/>enforcement]
+    V -->|"allow / narrow / block"| A
+    V -->|"turning point: escalation contract"| H([Human reviewer])
+    H -->|"acknowledge"| V
+    V -.->|"unanswered by deadline: revoke token"| T
+    T --> L[(Vestigia<br/>evidence)]
+    V --> L
+```
+
+Each tool runs **standalone**, **paired**, or as the **full suite**, locally, in Docker
+Compose, or self-hosted in your cloud.
 
 > **New here? [Run the 10-minute quickstart →](QUICKSTART.md)** Watch VerityFlux block a
-> multi-turn agent hijack that per-request monitoring misses — one command, no API key.
-
-> **See it secure a real deployment:** a fintech scenario — loan, customer, fraud, and
-> compliance agents — running the full ARTO suite end to end.
-> [Watch the demo →](https://youtu.be/5SfjVTf6Qg4)
+> multi-turn agent hijack that per-request monitoring misses. One command, no API key.
 
 The Streamlit UIs share a small repo-level theme package in `shared/`. Keep the repo layout intact when running one tool locally; do not copy a tool subdirectory by itself unless you also copy `shared/`.
 
@@ -155,7 +182,10 @@ Local Docker host ports (current mapping):
 
 ## Production Notes (HA + Secrets)
 
-- Rotate all default secrets; set `TESSERA_SECRET_KEY`, `VERITYFLUX_API_KEY`, and `VESTIGIA_API_KEY` via a secret store.
+- Rotate all default secrets; set `TESSERA_SECRET_KEY`, `VERITYFLUX_API_KEY`, and `VESTIGIA_API_KEY` via a secret store. Every variable is documented in `.env.example`.
+- **Login:** with `VERITYFLUX_JWT_SECRET` set, `/api/v1/auth/login` checks a bcrypt user store. Add users with `python verityflux-v2/manage_users.py add --email … --org …`, or seed one admin from a bcrypt hash (`VERITYFLUX_BOOTSTRAP_ADMIN_*`).
+- **Agent tokens:** in production mode Tessera requires admin to register agents, and each agent requests tokens with a proof signed by its own registered key (`TESSERA_AGENT_PRIVATE_KEY_PATH` for the SDK). Agents never hold the admin key.
+- **Escalation contracts:** every tenant starts at Stage 1 (report-only). Stage 3 (credential revocation) is only reachable from Stage 2, with `VERITYFLUX_TESSERA_URL` configured, after the tenant's own acknowledgement record passes the gate.
 - Run multiple API instances behind a reverse proxy; use shared Redis for rate limits and replay caches.
 - Persist audit logs to durable storage; set `TESSERA_AUDIT_RETENTION_DAYS` and export via `/audit/export`.
 - Enforce TLS and restrict ingress to internal networks where possible.
@@ -239,13 +269,19 @@ Operational references (`ops/internal/`):
 
 ## CI Workflow
 
-A GitHub Actions workflow runs the test pyramid and suite smoke checks:
-- `.github/workflows/suite-ci.yml`
+`.github/workflows/suite-ci.yml` runs the test pyramid, each service's unit suite, a
+drift check on vendored shared packages, and an OpenAPI freshness check, then an
+end-to-end smoke job against the Docker Compose stack.
 
 Local equivalent:
 
 ```bash
+pip install -r requirements.txt
 venv/bin/pytest -q tests/smoke tests/integration tests/regression tests/ui tests/e2e
+(cd verityflux-v2 && ../venv/bin/pytest -q tests/unit)
+(cd tessera && ../venv/bin/pytest -q tests)
+(cd escalation_contract && ../venv/bin/pytest -q tests)
+python ops/sync_shared.py --check
 ```
 
 ---
@@ -272,7 +308,12 @@ venv/bin/pytest -q tests/smoke tests/integration tests/regression tests/ui tests
 ## Repo Index
 - `tessera/` — IAM + access control
 - `vestigia/` — audit + forensics
-- `verityflux-v2/` — verification/scanning
+- `verityflux-v2/` — verification/scanning (`manage_users.py` provisions login users)
+- `frontend/` — unified React operator console for all three services
+- `escalation_contract/` — deadline-bound findings and per-tenant enforcement stages
+- `trajectory_metrics/` — decay-delta turning-point detection for multi-turn escalation
+- `arto_reachability/` — reachability analysis
+- `ops/sync_shared.py` — keeps shared packages vendored into service images identical
 - `ops/` — AIVSS tools + hardening playbook
 - `shared/` — shared Streamlit theme tokens for the three UIs
 - `scripts/reset_demo_state.sh` — archive-first local demo reset
@@ -284,7 +325,9 @@ venv/bin/pytest -q tests/smoke tests/integration tests/regression tests/ui tests
 ## Status & Roadmap
 - Standalone: **working**
 - Integration: **working** (`launch_suite.sh` defaults it on; override with `MLRT_INTEGRATION_ENABLED=false`)
-- CI smoke tests: **working**
+- CI: **restored 2026-12-04** (pyramid + per-service unit suites; e2e smoke being re-enabled)
+- Per-tenant escalation contracts: **working** (report-only → acknowledge-required → gated revocation)
+- Credential-verified login + key-bound agent token issuance: **working**
 - VerityFlux real scanning: **working** (20 core detectors query live LLMs; 3 fuzz + 4 MCP detectors available via scan flags)
 - VerityFlux protocol integrity enforcement: **working** (schema drift, field smuggling, contract desync, multi-hop trust collapse via live API + UI)
 - VerityFlux A2A reasoning contamination detection: **working** (inherited handoff reasoning flagged before execution, with Vestigia evidence correlation)
@@ -295,7 +338,7 @@ venv/bin/pytest -q tests/smoke tests/integration tests/regression tests/ui tests
 - Runtime enforcement: **working** (reasoning interception, A2A handoff contamination checks, memory filtering, cross-agent memory poisoning alerts, adversarial scoring, session drift, protocol integrity)
 - Open-source UI: **working** (shared hybrid forensic console theme across Tessera, Vestigia, and VerityFlux)
 - Demo reset: **working** (archive-first reset for clean local recordings)
-- Production deployment: **ready** (API key pipeline, scan_mode metadata, capability-based risk assessment)
+- Production deployment: **in hardening** for self-hosted pilots (API key pipeline, scan_mode metadata, capability-based risk assessment)
 - Test coverage: **3 suites** (68 functional + 42 adversarial efficacy + 28 E2E scenario steps) plus pytest smoke/integration/regression/UI/E2E coverage
 
 ---
@@ -304,7 +347,7 @@ venv/bin/pytest -q tests/smoke tests/integration tests/regression tests/ui tests
 Source-available under the **Business Source License 1.1**, © ARTONexa Ltd.
 You may read, run, modify and self-host it; you may not offer it to third parties
 as a competing hosted service until the Change Date (2029-10-06), after which it
-converts to GPLv3. See `LICENSE`. Commercial licensing: miracle@artonexa.com.
+converts to GPLv3. See `LICENSE`. Commercial licensing: [info@artonexa.com](mailto:info@artonexa.com).
 
 ## Contributing
 See `CONTRIBUTING.md`.

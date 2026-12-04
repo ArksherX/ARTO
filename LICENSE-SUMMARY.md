@@ -8,4 +8,4 @@ ARTO is **source-available** under the Business Source License 1.1. This is **no
 
 **It converts to open source over time, per version.** Each released version becomes available under the **GNU GPL v3.0 (or later)** on its Change Date — the earlier of 2029-10-06 or four years after that version was first published. (So a version published in 2026 converts in 2029; one published in 2027 converts in 2031; and so on.)
 
-Commercial licensing / questions: **[miracle@artonexa.com](mailto:miracle@artonexa.com)**
+Commercial licensing / questions: **[info@artonexa.com](mailto:info@artonexa.com)**

@@ -89,4 +89,4 @@ That appends a `Signed-off-by: Your Name <you@example.com>` line, certifying tha
 you wrote the contribution (or have the right to submit it) and that you are
 submitting it under the licence indicated above — for this project, BSL 1.1.
 
-For commercial or alternative licensing, contact miracle@artonexa.com.
+For commercial or alternative licensing, contact info@artonexa.com.

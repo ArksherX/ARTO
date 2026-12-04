@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120" fill="none" role="img" aria-label="ARTONexa">
+  <title>ARTONexa</title>
+  <path d="M26 96 L60 46 L94 96" stroke="#6E5CF7" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="60" cy="30" r="11.5" stroke="#897AFF" stroke-width="5.5"/>
+  <circle cx="60" cy="30" r="4.6" fill="#B5ACFF"/>
+</svg>
