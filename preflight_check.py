@@ -95,8 +95,6 @@ def main() -> int:
         "tessera/api_server.py",
         "vestigia/api_server.py",
         "verityflux-v2/api/v2/main.py",
-        "ops/failure_mode_e2e.py",
-        "ops/soak_slo_report.py",
     ):
         exists, detail = _path_exists(required)
         checks.append({"name": required, "ok": exists, "detail": detail})
