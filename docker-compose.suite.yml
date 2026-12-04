@@ -24,7 +24,7 @@ services:
         condition: service_healthy
     volumes:
       - ./vestigia/sql:/sql:ro
-    entrypoint: ["sh", "-c", "psql $PGDSN -f /sql/schema.sql && psql $PGDSN -f /sql/phase8-session-id.sql || true"]
+    entrypoint: ["sh", "-c", "psql $$PGDSN -f /sql/schema.sql && psql $$PGDSN -f /sql/phase8-session-id.sql || true"]
     environment:
       PGDSN: "postgresql://arto:arto_dev@postgres:5432/arto"
 
@@ -48,6 +48,7 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_started
 
   tessera-api:
     env_file:
@@ -71,7 +72,9 @@ services:
       postgres:
         condition: service_healthy
       vestigia-api:
+        condition: service_started
       redis:
+        condition: service_started
 
   verityflux-api:
     env_file:
@@ -95,6 +98,7 @@ services:
       postgres:
         condition: service_healthy
       vestigia-api:
+        condition: service_started
 
   tessera-ui:
     env_file:
