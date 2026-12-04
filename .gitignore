@@ -99,7 +99,6 @@ ops/soak_slo_report.py
 # Local validation helpers and local dependency snapshots
 preflight_check.py
 reliability_check.py
-requirements.txt
 
 verityflux-v2/multi_tenant/
 vestigia/claude.md
