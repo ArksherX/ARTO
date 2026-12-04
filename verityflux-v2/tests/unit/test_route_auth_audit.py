@@ -44,6 +44,10 @@ PUBLIC_ROUTES = {
     "/api/v1/webhooks/slack/events",
     "/api/v1/webhooks/slack/interactive",
     "/api/v1/webhooks/stripe",
+    # Public demo for demo.artonexa.com: no tenant data, each call is scored in
+    # isolation, and both routes enforce their own per-IP limit (_demo_rate_check).
+    "/api/v2/demo/score",
+    "/api/v2/demo/trajectory",
 }
 
 _HTTP = {"GET", "POST", "PUT", "DELETE", "PATCH"}

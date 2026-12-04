@@ -8,6 +8,15 @@ from .acknowledge_required import (
     UnacknowledgedFinding,
     make_acknowledge_required_store,
 )
+from .tenant_stages import (
+    STAGE_LABELS,
+    STAGES,
+    Stage3Gate,
+    StageChangeRefused,
+    TenantEscalationManager,
+    reset_current_tenant,
+    set_current_tenant,
+)
 from .contract import (
     ContractAlreadyResolvedError,
     ContractExpiredError,
@@ -27,8 +36,15 @@ __all__ = [
     "make_acknowledge_required_store",
     "EscalationContract",
     "EscalationContractStore",
+    "STAGES",
+    "STAGE_LABELS",
+    "Stage3Gate",
+    "StageChangeRefused",
+    "TenantEscalationManager",
+    "set_current_tenant",
+    "reset_current_tenant",
     "ContractAlreadyResolvedError",
     "ContractExpiredError",
     "ContractNotFoundError",
 ]
-__version__ = "0.2.0"
+__version__ = "0.3.0"

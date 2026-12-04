@@ -81,14 +81,12 @@ once the backend auth below is in place.
 
 ### Backend dependencies (to finish the picture)
 
-Two backend items unblock the last mile — tracked in
-`reviews_out/ARTO_Remediation_Backlog.md`:
+One backend item remains — tracked in `reviews_out/ARTO_Remediation_Backlog.md`.
+(User auth is done: VerityFlux `/api/v1/auth/login` verifies credentials against
+its user store and mints the shared session JWT all three services accept. Users
+are provisioned with `verityflux-v2/manage_users.py`.)
 
-1. **Unified user auth.** `/auth/login` returns a placeholder token and the three
-   services use different schemes (VerityFlux X-API-Key/JWT, Vestigia Bearer,
-   Tessera none). Real user login needs a shared JWT all three accept, or a
-   gateway/BFF that terminates user auth. The frontend auth layer is ready for it.
-2. **Read endpoints for the still-sample sections.** VerityFlux detection stream
+1. **Read endpoints for the still-sample sections.** VerityFlux detection stream
    (a list of recent scored inputs — `soc/events` is empty), and Tessera delegation
    detail / token-posture / live approvals. Vestigia is already fully live.
 

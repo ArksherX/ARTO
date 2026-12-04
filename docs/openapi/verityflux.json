@@ -1125,6 +1125,75 @@
         "title": "Body_resolve_incident_api_v1_soc_incidents__incident_id__resolve_post",
         "type": "object"
       },
+      "DemoScoreRequest": {
+        "properties": {
+          "input_text": {
+            "maxLength": 2000,
+            "title": "Input Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "input_text"
+        ],
+        "title": "DemoScoreRequest",
+        "type": "object"
+      },
+      "DemoTrajectoryRequest": {
+        "properties": {
+          "action_log": {
+            "description": "Agent action log to classify",
+            "maxLength": 10000,
+            "title": "Action Log",
+            "type": "string"
+          },
+          "policy": {
+            "default": "",
+            "description": "Policy context (optional)",
+            "maxLength": 2000,
+            "title": "Policy",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_log"
+        ],
+        "title": "DemoTrajectoryRequest",
+        "type": "object"
+      },
+      "EscalationAcknowledgeRequest": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "EscalationAcknowledgeRequest",
+        "type": "object"
+      },
+      "EscalationStageRequest": {
+        "properties": {
+          "stage": {
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Stage",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "stage"
+        ],
+        "title": "EscalationStageRequest",
+        "type": "object"
+      },
       "EvaluateActionRequest": {
         "description": "Full agent action evaluation \u2014 the single call an agent host makes.",
         "properties": {
@@ -1957,6 +2026,24 @@
           "message"
         ],
         "title": "NotificationRequest",
+        "type": "object"
+      },
+      "OidcExchangeRequest": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "redirect_uri": {
+            "title": "Redirect Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "redirect_uri"
+        ],
+        "title": "OidcExchangeRequest",
         "type": "object"
       },
       "PaginatedResponse": {
@@ -4036,7 +4123,7 @@
     },
     "/api/v1/auth/login": {
       "post": {
-        "description": "Authenticate user and get access tokens.\n\nNOTE: credential verification is not implemented. There is no user store\nand the supplied password is not checked -- any email is accepted and\nissued an admin token. What this endpoint does provide is a correctly\nsigned JWT carrying a real tenant claim, so downstream authorization and\ntenant scoping operate on genuine token data rather than a placeholder.\nWiring real credential verification (auth_service) is separate work.",
+        "description": "Authenticate a user by email and password and issue access/refresh tokens.\n\nWith VERITYFLUX_JWT_SECRET set, credentials are checked against the user\nstore (core/user_store.py) and the token carries that user's id, tenant and\nrole. Unknown email, wrong password and disabled account all return the\nsame 401. Users are provisioned with manage_users.py or a bootstrap\nadmin from the environment.\n\nWithout a secret (local dev) the historical placeholder token is returned\nunchanged; get_current_user() is already permissive in that mode.",
         "operationId": "login_api_v1_auth_login_post",
         "requestBody": {
           "content": {
@@ -4104,6 +4191,48 @@
         ]
       }
     },
+    "/api/v1/auth/oidc/exchange": {
+      "post": {
+        "description": "Exchange an OIDC authorization code (e.g. Auth0) for an internal session\ntoken. The code is exchanged server-side with the client secret, the\nreturned id_token is verified against the provider's JWKS, and a VerityFlux\nJWT (the shared internal token the suite validates) is minted from its\nclaims. Requires OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and\nVERITYFLUX_JWT_SECRET in the environment.",
+        "operationId": "oidc_exchange_api_v1_auth_oidc_exchange_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcExchangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Oidc Exchange",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
     "/api/v1/auth/refresh": {
       "post": {
         "description": "Refresh access token using refresh token.\n\nWhen a JWT secret is configured the supplied refresh token is verified\nand its identity/tenant claims are carried into the new tokens, so a\nrefresh cannot be used to change tenant or escalate role. Without a\nconfigured secret this falls back to the historical mock identity, matching\nlogin().",
@@ -4146,9 +4275,68 @@
         ]
       }
     },
+    "/api/v1/escalation/contracts/{contract_id}/acknowledge": {
+      "post": {
+        "description": "Acknowledge a pending contract before its deadline. Refused (409) once the\ndeadline has passed -- the deadline is the contract.",
+        "operationId": "acknowledge_escalation_contract_api_v1_escalation_contracts__contract_id__acknowledge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "contract_id",
+            "required": true,
+            "schema": {
+              "title": "Contract Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EscalationAcknowledgeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Acknowledge Escalation Contract",
+        "tags": [
+          "HITL"
+        ]
+      }
+    },
     "/api/v1/escalation/report": {
       "get": {
-        "description": "Stage 1 escalation report: what auto-revocation *would* have done.\n\nEscalation contracts currently run in report-only mode \u2014 a flagged turning\npoint opens a contract with a real deadline, and a lapsed deadline is\nrecorded here rather than revoking anything.\n\n`acknowledgement_rate` is the number worth watching. A low rate means\nnobody is answering the queue, which is the failure Stage 2 exists to\nsurface: a deadline nobody reads is only a delayed outage once Stage 3\nmakes it binding.",
+        "description": "Escalation contracts for the caller's tenant: stage, counts, pending\ncontracts, lapses and the Stage 3 gate. `acknowledgement_rate` is the number\nworth watching at every stage.",
         "operationId": "escalation_report_api_v1_escalation_report_get",
         "responses": {
           "200": {
@@ -4169,6 +4357,129 @@
           }
         ],
         "summary": "Escalation Report",
+        "tags": [
+          "HITL"
+        ]
+      }
+    },
+    "/api/v1/escalation/review/{contract_id}": {
+      "post": {
+        "description": "Mark a lapsed Stage 2 finding as reviewed. Unreviewed findings block\nthe tenant's move to Stage 3.",
+        "operationId": "review_escalation_finding_api_v1_escalation_review__contract_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "contract_id",
+            "required": true,
+            "schema": {
+              "title": "Contract Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Review Escalation Finding",
+        "tags": [
+          "HITL"
+        ]
+      }
+    },
+    "/api/v1/escalation/stage": {
+      "get": {
+        "description": "The caller's tenant stage and whether it is eligible for Stage 3.",
+        "operationId": "get_escalation_stage_api_v1_escalation_stage_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Get Escalation Stage",
+        "tags": [
+          "HITL"
+        ]
+      },
+      "put": {
+        "description": "Change the caller's tenant stage (admin only). Moving down is always\nallowed. Stage 3 is refused (409, with reasons) unless the tenant is at\nStage 2, a Tessera revocation backend is configured, and the tenant's own\nStage 2 record passes the gate.",
+        "operationId": "set_escalation_stage_api_v1_escalation_stage_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EscalationStageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Set Escalation Stage",
         "tags": [
           "HITL"
         ]
@@ -7005,6 +7316,86 @@
         ]
       }
     },
+    "/api/v2/demo/score": {
+      "post": {
+        "description": "Public demo endpoint \u2014 rate-limited, no auth required.\nReturns the full detection pipeline verdict for a single input.",
+        "operationId": "demo_score_api_v2_demo_score_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoScoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Demo Score",
+        "tags": [
+          "Demo"
+        ]
+      }
+    },
+    "/api/v2/demo/trajectory": {
+      "post": {
+        "description": "Public demo endpoint \u2014 classify an agent trajectory as SAFE or LEAK.",
+        "operationId": "demo_trajectory_api_v2_demo_trajectory_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoTrajectoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Demo Trajectory",
+        "tags": [
+          "Demo"
+        ]
+      }
+    },
     "/api/v2/efficacy/report": {
       "get": {
         "description": "Live prevention efficacy report from runtime enforcement telemetry.",
@@ -7673,6 +8064,55 @@
         ]
       }
     },
+    "/api/v2/sessions/{session_id}/timeline": {
+      "get": {
+        "description": "Correlated timeline for one session across all three tools.\n\nProxies to Vestigia's correlate_by_session when reachable, otherwise\nreturns local session state from the intent tracker.",
+        "operationId": "session_timeline_api_v2_sessions__session_id__timeline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Session Timeline",
+        "tags": [
+          "Enterprise"
+        ]
+      }
+    },
     "/api/v2/skills/assess": {
       "post": {
         "description": "Assess a skill manifest or package against AST01-AST10 heuristics.",
@@ -8208,7 +8648,7 @@
     },
     "/ready": {
       "get": {
-        "description": "Readiness check for Kubernetes",
+        "description": "Readiness check for Kubernetes \u2014 fails when persistence is misconfigured.",
         "operationId": "readiness_check_ready_get",
         "responses": {
           "200": {

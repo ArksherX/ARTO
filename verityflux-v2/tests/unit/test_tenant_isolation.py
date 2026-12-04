@@ -5,9 +5,9 @@ There are 31 call sites of _organization_id_from_user / _organization_id_from_re
 in api/v2/main.py, but nothing previously exercised them: no test confirmed that
 tenant A cannot read tenant B's records. These tests close that gap.
 
-Driven through the real JWT path (_decode_jwt_user), not /api/v1/auth/login --
-login is still a mock that returns a hardcoded organization_id of "org-123",
-so it cannot express more than one tenant and is useless for isolation testing.
+Driven through the real JWT path (_decode_jwt_user) with tokens minted per
+tenant here, so each test controls its own tenants without provisioning login
+users.
 
 Includes a concurrent test: isolation that holds for sequential requests but
 breaks under interleaved load is a real and common failure mode, given the
@@ -173,15 +173,17 @@ def test_scan_detail_blocked_across_tenants(client):
     )
 
 
-def test_isolation_holds_under_concurrent_load(client):
+def test_isolation_holds_under_concurrent_load(client, monkeypatch):
     """
     Interleave two tenants' writes concurrently, then verify neither can see
-    the other's records.
+    the other's records. The rate limiter is off here: every TestClient request
+    comes from one IP, so it would throttle the load this test exists to apply.
 
     Sequential isolation can pass while concurrent isolation fails -- these
     endpoints share module-level dict stores, so a race that assigns the
     wrong organization_id would only appear under interleaving.
     """
+    monkeypatch.setenv("VERITYFLUX_RATE_LIMIT_ENABLED", "false")
     per_tenant = 12
 
     def make(org_id):

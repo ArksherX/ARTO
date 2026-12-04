@@ -198,6 +198,18 @@
             "description": "Arbitrary extra metadata",
             "title": "Metadata"
           },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Canonical session identifier (from Tessera token)",
+            "title": "Session Id"
+          },
           "severity": {
             "anyOf": [
               {
@@ -1145,6 +1157,114 @@
           }
         },
         "summary": "Check evidence continuity for contract events within a time window"
+      }
+    },
+    "/correlate/agent/{agent_id}": {
+      "get": {
+        "description": "Every event for one agent, across all three tools, in order.",
+        "operationId": "correlate_agent_correlate_agent__agent_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unified timeline for one agent"
+      }
+    },
+    "/correlate/session/{session_id}": {
+      "get": {
+        "description": "Every event recorded for one session, across all three tools, in order.\n\nThis is the question an incident actually asks -- \"show me everything that\nhappened in this episode\" -- and the correlator that answers it has existed\nin core/event_correlator.py all along without being reachable. Nothing\nimported it, so the unified timeline was written and never served.\n\nIt only became truthful recently. Emitters used to synthesise a session id\nas f\"{agent_id}:{event_type}\", so correlating pulled in unrelated episodes\nby the same agent and produced a timeline that looked coherent and was not.\nSessions now come from W3C baggage propagated between the services, and an\nevent that genuinely has none is marked \"unlinked:\" so it cannot group.\n\n`synthetic_sessions` reports how many events in the timeline carried a\nsession nobody established, so a reader can tell a real thread from a\npartial one rather than being asked to trust it.",
+        "operationId": "correlate_session_correlate_session__session_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unified timeline for one session"
       }
     },
     "/events": {

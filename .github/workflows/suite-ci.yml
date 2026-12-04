@@ -45,6 +45,10 @@ jobs:
         run: |
           venv/bin/pytest -q tests/smoke tests/integration tests/regression tests/ui tests/e2e
 
+      - name: Check vendored shared packages are current
+        run: |
+          python3 ops/sync_shared.py --check
+
       - name: Check OpenAPI specs are current
         env:
           TESSERA_SECRET_KEY: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

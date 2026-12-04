@@ -13,6 +13,9 @@ still needs its own separate enforcement wiring.
 
 from __future__ import annotations
 
+import json
+import urllib.error
+import urllib.request
 from typing import Optional
 
 from .contract import EscalationContract, EscalationContractStore
@@ -57,4 +60,37 @@ def make_tessera_revoking_store(
     return EscalationContractStore(on_expire=revoking_on_expire)
 
 
-__all__ = ["make_tessera_revoking_store"]
+class TesseraHttpRevocationList:
+    """RevocationList over Tessera's HTTP API, for a process that is not Tessera.
+
+    Same .revoke(jti, reason=..., ttl=...) shape as tessera.revocation.RevocationList,
+    so it plugs into make_tessera_revoking_store() or TenantEscalationManager.
+    Always authenticates with the admin bearer key; raises on any non-2xx so a
+    failed revocation is never mistaken for a successful one.
+    """
+
+    def __init__(self, base_url: str, admin_key: str, timeout: float = 10.0):
+        base_url = (base_url or "").rstrip("/")
+        if not base_url.startswith(("http://", "https://")):
+            raise ValueError("Tessera base_url must be an http(s) URL")
+        if not admin_key:
+            raise ValueError("Tessera admin key is required to revoke")
+        self._url = f"{base_url}/tokens/revoke"
+        self._key = admin_key
+        self._timeout = timeout
+
+    def revoke(self, jti: str, reason: str = "escalation contract expired", ttl: Optional[int] = None) -> None:
+        body = json.dumps({"jti": jti, "reason": reason}).encode()
+        req = urllib.request.Request(
+            self._url, data=body, method="POST",
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                if not 200 <= resp.status < 300:
+                    raise RuntimeError(f"Tessera revoke returned HTTP {resp.status}")
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"Tessera revoke returned HTTP {exc.code}") from None
+
+
+__all__ = ["make_tessera_revoking_store", "TesseraHttpRevocationList"]

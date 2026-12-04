@@ -699,6 +699,11 @@ def _approval_store_path() -> FSPath:
     return BASE_DIR / "data" / "approvals.json"
 
 
+def _user_store_path() -> FSPath:
+    from core.user_store import user_store_path
+    return FSPath(user_store_path())
+
+
 _DOC_STORE = None
 _GLOBAL_DOC_PATHS = {
     "api_keys.json": _api_key_store_path,
@@ -707,6 +712,7 @@ _GLOBAL_DOC_PATHS = {
     "skill_assessments.json": _skill_assessment_store_path,
     "soc_agents.json": _agent_store_path,
     "policy.json": _policy_path,
+    "users.json": _user_store_path,
 }
 
 
@@ -2237,9 +2243,14 @@ async def lifespan(app: FastAPI):
         
     except Exception as e:
         logger.error(f"Failed to initialize services: {e}")
-    
+
+    sweep_interval = float(os.getenv("VERITYFLUX_ESCALATION_SWEEP_SECONDS", "30"))
+    sweeper = asyncio.create_task(_escalation_sweeper(sweep_interval)) if sweep_interval > 0 else None
+
     yield
-    
+
+    if sweeper is not None:
+        sweeper.cancel()
     # Shutdown
     _save_agent_store()
     _save_scan_store()
@@ -2531,7 +2542,7 @@ class _RateLimitMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
+        if scope["type"] != "http" or not _rate_limit_enabled():
             return await self.app(scope, receive, send)
         headers = dict(scope.get("headers", []))
         client = scope.get("client")
@@ -2712,80 +2723,96 @@ async def readiness_check():
     return {"ready": True}
 
 
+class EscalationAcknowledgeRequest(BaseModel):
+    note: Optional[str] = Field(default=None, max_length=1000)
+
+
+class EscalationStageRequest(BaseModel):
+    stage: int = Field(ge=1, le=3)
+
+
+def _escalation_or_503():
+    _get_intent_tracker()
+    if _escalation_manager is None:
+        raise HTTPException(status_code=503, detail="escalation_contract is not installed")
+    return _escalation_manager
+
+
+def _actor(user: Dict) -> str:
+    return str(user.get("sub") or user.get("user_id") or user.get("agent_id") or "unknown")
+
+
 @app.get("/api/v1/escalation/report", tags=["HITL"])
 async def escalation_report(user: Dict = Depends(get_current_user)):
-    """Escalation contract report (Stage 1 or 2).
-
-    Stage 1 (report-only): records what revocation would have done.
-    Stage 2 (acknowledge-required): lapsed contracts produce active findings
-    that must be reviewed before the operator can clear their queue.
-
-    `acknowledgement_rate` is the number worth watching in both stages.
-    """
+    """Escalation contracts for the caller's tenant: stage, counts, pending
+    contracts, lapses and the Stage 3 gate. `acknowledgement_rate` is the number
+    worth watching at every stage."""
     _get_intent_tracker()
-    if _escalation_ledger is None:
+    if _escalation_manager is None:
         return {
             "stage": "unavailable",
             "detail": "escalation_contract is not installed; no contracts are being opened",
         }
+    return _escalation_manager.report(_organization_id_from_user(user))
 
-    stage_labels = {1: "1-report-only", 2: "2-acknowledge-required", 3: "3-revoking"}
-    result = {
-        "stage": stage_labels.get(_escalation_stage, f"{_escalation_stage}-unknown"),
-        "revocation_enabled": _escalation_stage >= 3,
-        "summary": _escalation_ledger.summary(),
+
+@app.post("/api/v1/escalation/contracts/{contract_id}/acknowledge", tags=["HITL"])
+async def acknowledge_escalation_contract(
+    contract_id: str, req: EscalationAcknowledgeRequest, user: Dict = Depends(get_current_user)
+):
+    """Acknowledge a pending contract before its deadline. Refused (409) once the
+    deadline has passed -- the deadline is the contract."""
+    from escalation_contract import (
+        ContractAlreadyResolvedError, ContractExpiredError, ContractNotFoundError,
+    )
+    mgr = _escalation_or_503()
+    tenant = _organization_id_from_user(user)
+    try:
+        contract = mgr.acknowledge(tenant, contract_id, acknowledged_by=_actor(user))
+    except ContractNotFoundError:
+        raise HTTPException(status_code=404, detail="no such contract for this tenant")
+    except (ContractExpiredError, ContractAlreadyResolvedError) as exc:
+        raise HTTPException(status_code=409, detail=type(exc).__name__)
+    return {
+        "contract_id": contract.contract_id,
+        "status": contract.status.value,
+        "acknowledged_by": contract.acknowledged_by,
+        "acknowledged_at": contract.acknowledged_at.isoformat() if contract.acknowledged_at else None,
     }
-
-    if _escalation_stage == 1 and hasattr(_escalation_ledger, 'would_have_revoked'):
-        result["would_have_revoked"] = [
-            {
-                "agent_id": e.agent_id,
-                "subject_token": e.subject_token,
-                "reason": e.reason,
-                "opened_at": e.opened_at.isoformat(),
-                "deadline": e.deadline.isoformat(),
-            }
-            for e in _escalation_ledger.would_have_revoked[-100:]
-        ]
-    elif _escalation_stage == 2 and hasattr(_escalation_ledger, 'unacknowledged_findings'):
-        result["unacknowledged_findings"] = [
-            {
-                "contract_id": f.contract_id,
-                "agent_id": f.agent_id,
-                "reason": f.reason,
-                "subject_token": f.subject_token,
-                "opened_at": f.opened_at.isoformat(),
-                "deadline": f.deadline.isoformat(),
-                "requires_review": f.requires_review,
-            }
-            for f in _escalation_ledger.unacknowledged_findings[-100:]
-        ]
-        result["findings_pending_review"] = len(_escalation_ledger.pending_review)
-
-    return result
 
 
 @app.post("/api/v1/escalation/review/{contract_id}", tags=["HITL"])
 async def review_escalation_finding(contract_id: str, user: Dict = Depends(get_current_user)):
-    """Mark a lapsed Stage 2 finding as reviewed.
-
-    Stage 2 findings block queue clearance until an operator reviews them.
-    This endpoint records who reviewed it and when, closing the finding.
-    Only available when running at escalation Stage 2.
-    """
-    _get_intent_tracker()
-    if _escalation_ledger is None:
-        raise HTTPException(status_code=503, detail="escalation_contract not installed")
-    if _escalation_stage < 2:
-        raise HTTPException(status_code=400, detail="review endpoint requires escalation Stage 2+")
-    if not hasattr(_escalation_ledger, 'mark_reviewed'):
-        raise HTTPException(status_code=400, detail="current ledger does not support reviews")
-
-    reviewer = user.get("sub", user.get("agent_id", "unknown"))
-    found = _escalation_ledger.mark_reviewed(contract_id, reviewed_by=reviewer)
-    if not found:
-        raise HTTPException(status_code=404, detail=f"no unacknowledged finding with contract_id={contract_id}")
+    """Mark a lapsed Stage 2 finding as reviewed. Unreviewed findings block
+    the tenant's move to Stage 3."""
+    mgr = _escalation_or_503()
+    reviewer = _actor(user)
+    if not mgr.mark_reviewed(_organization_id_from_user(user), contract_id, reviewer):
+        raise HTTPException(status_code=404, detail="no unreviewed finding with that contract_id")
     return {"reviewed": True, "contract_id": contract_id, "reviewed_by": reviewer}
+
+
+@app.get("/api/v1/escalation/stage", tags=["HITL"])
+async def get_escalation_stage(user: Dict = Depends(get_current_user)):
+    """The caller's tenant stage and whether it is eligible for Stage 3."""
+    mgr = _escalation_or_503()
+    tenant = _organization_id_from_user(user)
+    return {"tenant": tenant, "stage": mgr.stage_for(tenant), "stage3_gate": mgr.gate_status(tenant)}
+
+
+@app.put("/api/v1/escalation/stage", tags=["HITL"])
+async def set_escalation_stage(req: EscalationStageRequest, user: Dict = Depends(get_current_user)):
+    """Change the caller's tenant stage (admin only). Moving down is always
+    allowed. Stage 3 is refused (409, with reasons) unless the tenant is at
+    Stage 2, a Tessera revocation backend is configured, and the tenant's own
+    Stage 2 record passes the gate."""
+    from escalation_contract import StageChangeRefused
+    _require_admin(user)
+    mgr = _escalation_or_503()
+    try:
+        return mgr.set_stage(_organization_id_from_user(user), req.stage, changed_by=_actor(user))
+    except StageChangeRefused as exc:
+        raise HTTPException(status_code=409, detail={"refused": True, "reasons": exc.reasons})
 
 
 @app.get("/metrics", tags=["Health"])
@@ -2967,23 +2994,28 @@ def _issue_login_response(*, user_id: str, organization_id: str, role: str) -> L
 @app.post("/api/v1/auth/login", response_model=LoginResponse, tags=["Authentication"])
 async def login(request: LoginRequest):
     """
-    Authenticate user and get access tokens.
+    Authenticate a user by email and password and issue access/refresh tokens.
 
-    NOTE: credential verification is not implemented. There is no user store
-    and the supplied password is not checked -- any email is accepted and
-    issued an admin token. What this endpoint does provide is a correctly
-    signed JWT carrying a real tenant claim, so downstream authorization and
-    tenant scoping operate on genuine token data rather than a placeholder.
-    Wiring real credential verification (auth_service) is separate work.
+    With VERITYFLUX_JWT_SECRET set, credentials are checked against the user
+    store (core/user_store.py) and the token carries that user's id, tenant and
+    role. Unknown email, wrong password and disabled account all return the
+    same 401. Users are provisioned with manage_users.py or a bootstrap
+    admin from the environment.
+
+    Without a secret (local dev) the historical placeholder token is returned
+    unchanged; get_current_user() is already permissive in that mode.
     """
-    # In production:
-    # result = await auth_service.authenticate_with_user_data(
-    #     request.email, request.password, request.mfa_code
-    # )
+    if not _jwt_secret():
+        return _issue_login_response(user_id="user-123", organization_id="org-123", role="admin")
+
+    from core.user_store import verify_credentials
+    user = await asyncio.to_thread(verify_credentials, _doc_store(), request.email, request.password)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
     return _issue_login_response(
-        user_id="user-123",
-        organization_id="org-123",
-        role="admin",
+        user_id=user["user_id"],
+        organization_id=user["organization_id"],
+        role=user["role"],
     )
 
 
@@ -4904,32 +4936,77 @@ def _detector_status() -> dict:
     return status
 
 
-#: Escalation ledger (Stage 1 or 2). Read by /api/v1/escalation/report.
-_escalation_ledger = None
-_escalation_stage = 1
+#: Per-tenant escalation stage manager (escalation_contract.TenantEscalationManager).
+_escalation_manager = None
+
+
+def _escalation_settings_load(tenant_id: str):
+    return _doc_store().read(tenant_id, "escalation_settings.json")
+
+
+def _escalation_settings_save(tenant_id: str, doc: dict) -> None:
+    _doc_store().write(tenant_id, "escalation_settings.json", doc)
+
+
+def _build_escalation_manager():
+    from escalation_contract import Stage3Gate, TenantEscalationManager
+    from escalation_contract.tessera_adapter import TesseraHttpRevocationList
+
+    revocation_list = None
+    tessera_url = os.getenv("VERITYFLUX_TESSERA_URL", "").strip()
+    tessera_key = os.getenv("VERITYFLUX_TESSERA_ADMIN_KEY", "").strip()
+    if tessera_url and tessera_key:
+        revocation_list = TesseraHttpRevocationList(tessera_url, tessera_key)
+    gate = Stage3Gate(
+        min_resolved_at_stage2=int(os.getenv("VERITYFLUX_ESCALATION_STAGE3_MIN_RESOLVED", "20")),
+        min_ack_rate=float(os.getenv("VERITYFLUX_ESCALATION_STAGE3_MIN_ACK_RATE", "0.9")),
+    )
+    return TenantEscalationManager(
+        default_stage=int(os.getenv("VERITYFLUX_ESCALATION_STAGE", "1")),
+        revocation_list=revocation_list,
+        gate=gate,
+        load_settings=_escalation_settings_load,
+        save_settings=_escalation_settings_save,
+    )
 
 
 def _get_intent_tracker():
-    global _intent_tracker, _escalation_ledger, _escalation_stage
+    global _intent_tracker, _escalation_manager
     if _intent_tracker is None:
         from cognitive_firewall.stateful_intent_tracker import StatefulIntentTracker
 
-        store = None
-        configured_stage = int(os.environ.get("VERITYFLUX_ESCALATION_STAGE", "1"))
         try:
-            if configured_stage >= 2:
-                from escalation_contract import make_acknowledge_required_store
-                store, _escalation_ledger = make_acknowledge_required_store()
-                _escalation_stage = 2
-            else:
-                from escalation_contract import make_report_only_store
-                store, _escalation_ledger = make_report_only_store()
-                _escalation_stage = 1
+            _escalation_manager = _build_escalation_manager()
         except ImportError:
             logger.info("escalation_contract not installed; turning points will not open contracts")
-
-        _intent_tracker = StatefulIntentTracker(escalation_store=store)
+        _intent_tracker = StatefulIntentTracker(escalation_store=_escalation_manager)
     return _intent_tracker
+
+
+def _track_for_tenant(tracker, user: Optional[Dict[str, Any]], **kwargs):
+    """track_interaction with the caller's tenant bound, so contracts file under it."""
+    try:
+        from escalation_contract import reset_current_tenant, set_current_tenant
+    except ImportError:
+        return tracker.track_interaction(**kwargs)
+    token = set_current_tenant(_organization_id_from_user(user))
+    try:
+        return tracker.track_interaction(**kwargs)
+    finally:
+        reset_current_tenant(token)
+
+
+async def _escalation_sweeper(interval: float) -> None:
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            _get_intent_tracker()
+            if _escalation_manager is not None:
+                await asyncio.to_thread(_escalation_manager.sweep_expired)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("escalation sweep failed", exc_info=True)
 
 
 def _get_flight_recorder():
@@ -5677,7 +5754,8 @@ async def track_session_interaction(
 ):
     """Track an interaction within a session for drift monitoring."""
     tracker = _get_intent_tracker()
-    result = tracker.track_interaction(
+    result = _track_for_tenant(
+        tracker, user,
         session_id=session_id,
         agent_id=req.agent_id,
         user_input=req.user_input,
@@ -6367,7 +6445,8 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
     # 5. Session drift tracking
     if req.session_id and req.user_input and req.agent_response:
         tracker = _get_intent_tracker()
-        track_result = tracker.track_interaction(
+        track_result = _track_for_tenant(
+            tracker, user,
             session_id=req.session_id,
             agent_id=req.agent_id,
             user_input=req.user_input,

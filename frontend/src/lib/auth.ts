@@ -2,10 +2,9 @@
 // each service's key, so login is not required (VITE_REQUIRE_LOGIN defaults
 // off); in production set VITE_REQUIRE_LOGIN=true and the app gates on a token.
 //
-// NOTE (backend dependency): the services currently use different auth schemes
-// (VerityFlux X-API-Key/JWT, Vestigia Bearer, Tessera none) and /auth/login
-// returns a placeholder token, so end-to-end user login needs a shared JWT or a
-// gateway. This layer is the frontend half, ready for that.
+// VerityFlux /api/v1/auth/login verifies credentials and mints the shared session
+// JWT that all three services accept (FE-1). Without VERITYFLUX_JWT_SECRET
+// (local dev) it still returns a placeholder token.
 const KEY = "arto-token";
 
 export function getToken(): string {

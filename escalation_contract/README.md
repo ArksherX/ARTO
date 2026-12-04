@@ -47,17 +47,49 @@ orchestration wired to two already-working, already-tested pieces of ARTO:
 
 - **VerityFlux**: `StatefulIntentTracker` accepts an optional
   `escalation_store` — when its own `trajectory_metrics`-based
-  turning-point detector fires, it opens a contract. VerityFlux never
-  imports this package directly — it's a duck-typed optional dependency,
-  so VerityFlux stays decoupled from whatever the store is wired to
-  enforce (consistent with ARTO's own separation of planes — the system
-  that acts shouldn't be the sole system that validates it).
+  turning-point detector fires, it opens a contract. The tracker only
+  sees a duck-typed store; the VerityFlux API builds a
+  `TenantEscalationManager` (below) as that store, and runs without
+  escalation if this package is absent. The image carries a vendored copy
+  kept identical by `ops/sync_shared.py --check` in CI.
 - **Tessera**: `tessera_adapter.make_tessera_revoking_store()` wires
   `on_expire` to Tessera's real `RevocationList.revoke()` — the same
   revocation list `Gatekeeper.validate_access()` already checks on every
   request (`DENY_REVOKED`). An expired contract doesn't just get logged;
   the credential it names stops working on the next real request,
   end-to-end, tested against Tessera's actual classes, not a mock.
+
+## Rolling out enforcement per tenant
+
+`TenantEscalationManager` runs every tenant at its own stage:
+
+| Stage | A lapsed contract... |
+|---|---|
+| 1 report-only | is recorded as "would have revoked" |
+| 2 acknowledge-required | becomes a finding someone must review |
+| 3 revoking | revokes the contract's subject credential via Tessera |
+
+The rules are enforced in code, not left to convention:
+
+- Unconfigured tenants run at the default stage, and the default is never 3.
+- Stage 3 is entered only from Stage 2, only with a revocation backend
+  configured, and only when that tenant's own Stage 2 record passes
+  `Stage3Gate`: enough contracts resolved at Stage 2 (default 20), an
+  acknowledgement rate at or above the threshold (default 90%), and no
+  lapsed findings awaiting review. A refusal returns the reasons.
+- Moving down is always allowed.
+- What a lapse does follows the tenant's stage at expiry, so changing
+  stage never orphans open contracts. Stage and counters persist through
+  the caller's load/save hooks, so the gate's evidence survives a restart.
+
+In VerityFlux: `GET /api/v1/escalation/report` and `/stage`,
+`POST /api/v1/escalation/contracts/{id}/acknowledge`,
+`POST /api/v1/escalation/review/{id}`, and admin-only
+`PUT /api/v1/escalation/stage`. A background sweep expires lapsed
+contracts every `VERITYFLUX_ESCALATION_SWEEP_SECONDS`. Stage 3 revokes
+through `TesseraHttpRevocationList` (`VERITYFLUX_TESSERA_URL` +
+`VERITYFLUX_TESSERA_ADMIN_KEY`); a failed revocation is recorded and
+reported, never counted as success.
 
 ## What this deliberately does not do
 
@@ -72,5 +104,5 @@ deployment, not built for surviving a restart. A persistent backend (Redis,
 a table) is a drop-in replacement behind the same interface if a
 deployment needs that; not built speculatively here.
 
-MIT-licensed, zero hard dependencies (the Tessera adapter is the one
-optional piece that imports Tessera, and only when you use it).
+Business Source License 1.1 (see `LICENSE`). Zero hard dependencies; the
+Tessera adapter talks to Tessera in-process or over HTTP, only when used.

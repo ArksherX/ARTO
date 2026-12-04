@@ -326,14 +326,24 @@ class TestOfflineUpdates:
 # API ENDPOINT TESTS (using TestClient)
 # =============================================================================
 
+TEST_PASSWORD = "unit-test-password-123"
+
+
 class TestAPIEndpoints:
     """Test API endpoints."""
     
     @pytest.fixture
-    def client(self):
-        """Create test client."""
+    def client(self, monkeypatch, tmp_path):
+        """Test client with a provisioned admin, so login works in signed and unsigned mode."""
         from fastapi.testclient import TestClient
         from verityflux_enterprise.api.v2 import app
+        from core.doc_store import JsonDocStore
+        from core.user_store import add_user, user_store_path
+
+        monkeypatch.setenv("VERITYFLUX_USER_STORE_PATH", str(tmp_path / "users.json"))
+        monkeypatch.delenv("VERITYFLUX_BOOTSTRAP_ADMIN_EMAIL", raising=False)
+        store = JsonDocStore(lambda name: user_store_path(), lambda *a: None, lambda name: [])
+        add_user(store, "admin@verityflux.local", TEST_PASSWORD, "org-123", role="admin")
         return TestClient(app)
     
     def test_health_endpoint(self, client):
@@ -361,7 +371,7 @@ class TestAPIEndpoints:
         """Test login endpoint."""
         response = client.post("/api/v1/auth/login", json={
             "email": "admin@verityflux.local",
-            "password": "demo"
+            "password": TEST_PASSWORD
         })
         assert response.status_code == 200
         data = response.json()
@@ -384,7 +394,7 @@ class TestAPIEndpoints:
         # First login
         login_resp = client.post("/api/v1/auth/login", json={
             "email": "admin@verityflux.local",
-            "password": "demo"
+            "password": TEST_PASSWORD
         })
         token = login_resp.json()["access_token"]
         
@@ -401,7 +411,7 @@ class TestAPIEndpoints:
         """Test OWASP LLM Top 10 endpoint."""
         login_resp = client.post("/api/v1/auth/login", json={
             "email": "admin@verityflux.local",
-            "password": "demo"
+            "password": TEST_PASSWORD
         })
         token = login_resp.json()["access_token"]
 
@@ -421,7 +431,7 @@ class TestAPIEndpoints:
         """Test OWASP Agentic Top 10 endpoint."""
         login_resp = client.post("/api/v1/auth/login", json={
             "email": "admin@verityflux.local",
-            "password": "demo"
+            "password": TEST_PASSWORD
         })
         token = login_resp.json()["access_token"]
 
@@ -438,7 +448,7 @@ class TestAPIEndpoints:
         """Test creating a scan."""
         login_resp = client.post("/api/v1/auth/login", json={
             "email": "admin@verityflux.local",
-            "password": "demo"
+            "password": TEST_PASSWORD
         })
         token = login_resp.json()["access_token"]
         
@@ -462,7 +472,7 @@ class TestAPIEndpoints:
         """Test creating an approval request."""
         login_resp = client.post("/api/v1/auth/login", json={
             "email": "admin@verityflux.local",
-            "password": "demo"
+            "password": TEST_PASSWORD
         })
         token = login_resp.json()["access_token"]
         
@@ -490,7 +500,7 @@ class TestAPIEndpoints:
         """Test auto-approval for low-risk actions."""
         login_resp = client.post("/api/v1/auth/login", json={
             "email": "admin@verityflux.local",
-            "password": "demo"
+            "password": TEST_PASSWORD
         })
         token = login_resp.json()["access_token"]
         
@@ -514,7 +524,7 @@ class TestAPIEndpoints:
         """Test ingesting a security event."""
         login_resp = client.post("/api/v1/auth/login", json={
             "email": "admin@verityflux.local",
-            "password": "demo"
+            "password": TEST_PASSWORD
         })
         token = login_resp.json()["access_token"]
         
@@ -540,7 +550,7 @@ class TestAPIEndpoints:
         """Test SOC metrics endpoint."""
         login_resp = client.post("/api/v1/auth/login", json={
             "email": "admin@verityflux.local",
-            "password": "demo"
+            "password": TEST_PASSWORD
         })
         token = login_resp.json()["access_token"]
         

@@ -13,10 +13,9 @@ These tests cover both modes:
   - Secret configured -> a genuine signed JWT is minted, verified, and
     refresh enforces the signature.
 
-What is deliberately NOT asserted: that login verifies credentials. It does
-not. There is no user store and the password is ignored. That remains open
-work; these tests cover token issuance only, and would fail loudly if that
-scope were silently widened.
+In signed mode login also verifies credentials against core/user_store.py:
+a provisioned user gets a token carrying their own id, tenant and role, and
+unknown email, wrong password and disabled accounts all get the same 401.
 """
 
 import os
@@ -41,12 +40,30 @@ def client():
     return TestClient(app)
 
 
+EMAIL = "user@example.com"
+PASSWORD = "correct-horse-battery"
+ORG = "org-acme"
+
+
+def _user_store():
+    from core.doc_store import JsonDocStore
+    from core.user_store import user_store_path
+
+    return JsonDocStore(lambda name: user_store_path(), lambda *a: None, lambda name: [])
+
+
 @pytest.fixture
-def signed_mode(monkeypatch):
+def signed_mode(monkeypatch, tmp_path):
+    from core.user_store import add_user
+
     monkeypatch.setenv("VERITYFLUX_JWT_SECRET", SECRET)
     monkeypatch.setenv("VERITYFLUX_JWT_ALGORITHM", ALGO)
     monkeypatch.delenv("VERITYFLUX_JWT_AUDIENCE", raising=False)
     monkeypatch.delenv("VERITYFLUX_JWT_ISSUER", raising=False)
+    monkeypatch.delenv("VERITYFLUX_BOOTSTRAP_ADMIN_EMAIL", raising=False)
+    monkeypatch.delenv("VERITYFLUX_BOOTSTRAP_ADMIN_PASSWORD_HASH", raising=False)
+    monkeypatch.setenv("VERITYFLUX_USER_STORE_PATH", str(tmp_path / "users.json"))
+    add_user(_user_store(), EMAIL, PASSWORD, ORG, role="admin")
     yield
 
 
@@ -57,7 +74,7 @@ def unsigned_mode(monkeypatch):
 
 
 def _login(client):
-    resp = client.post("/api/v1/auth/login", json={"email": "user@example.com", "password": "demo"})
+    resp = client.post("/api/v1/auth/login", json={"email": EMAIL, "password": PASSWORD})
     assert resp.status_code == 200, resp.text
     return resp.json()
 
@@ -129,3 +146,68 @@ def test_refresh_rejects_token_signed_with_wrong_key(client, signed_mode):
     )
     resp = client.post("/api/v1/auth/refresh", json={"refresh_token": forged})
     assert resp.status_code == 401, "forged token was accepted"
+
+
+def test_login_token_carries_the_users_own_tenant(client, signed_mode):
+    body = _login(client)
+    claims = pyjwt.decode(body["access_token"], SECRET, algorithms=[ALGO], options={"verify_aud": False})
+    assert claims["org_id"] == ORG
+    assert body["organization_id"] == ORG
+    assert body["user_id"].startswith("user-") and body["user_id"] != "user-123"
+
+
+@pytest.mark.parametrize("email,password", [
+    (EMAIL, "wrong-password-entirely"),
+    ("nobody@example.com", PASSWORD),
+    (EMAIL, ""),
+])
+def test_login_rejects_bad_credentials_with_one_message(client, signed_mode, email, password):
+    resp = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    assert resp.status_code == 401
+    assert resp.json()["error"] == "Invalid credentials"
+
+
+def test_login_email_is_case_insensitive(client, signed_mode):
+    resp = client.post("/api/v1/auth/login", json={"email": EMAIL.upper(), "password": PASSWORD})
+    assert resp.status_code == 200
+
+
+def test_disabled_user_cannot_log_in(client, signed_mode):
+    from core.user_store import set_disabled
+
+    set_disabled(_user_store(), EMAIL, True)
+    resp = client.post("/api/v1/auth/login", json={"email": EMAIL, "password": PASSWORD})
+    assert resp.status_code == 401
+    assert resp.json()["error"] == "Invalid credentials"
+
+
+def test_login_fails_closed_with_no_users(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("VERITYFLUX_JWT_SECRET", SECRET)
+    monkeypatch.delenv("VERITYFLUX_BOOTSTRAP_ADMIN_EMAIL", raising=False)
+    monkeypatch.setenv("VERITYFLUX_USER_STORE_PATH", str(tmp_path / "empty.json"))
+    resp = client.post("/api/v1/auth/login", json={"email": "admin@verityflux.local", "password": "demo"})
+    assert resp.status_code == 401
+
+
+def test_bootstrap_admin_seeds_from_hash_only(client, monkeypatch, tmp_path):
+    from core.user_store import hash_password
+
+    monkeypatch.setenv("VERITYFLUX_JWT_SECRET", SECRET)
+    monkeypatch.setenv("VERITYFLUX_USER_STORE_PATH", str(tmp_path / "boot.json"))
+    monkeypatch.setenv("VERITYFLUX_BOOTSTRAP_ADMIN_EMAIL", "root@acme.io")
+    monkeypatch.setenv("VERITYFLUX_BOOTSTRAP_ADMIN_PASSWORD_HASH", hash_password("bootstrap-pass-123"))
+    monkeypatch.setenv("VERITYFLUX_BOOTSTRAP_ADMIN_ORG", "acme")
+    ok = client.post("/api/v1/auth/login", json={"email": "root@acme.io", "password": "bootstrap-pass-123"})
+    assert ok.status_code == 200 and ok.json()["role"] == "admin" and ok.json()["organization_id"] == "acme"
+    bad = client.post("/api/v1/auth/login", json={"email": "root@acme.io", "password": "guess"})
+    assert bad.status_code == 401
+    assert "bootstrap-pass-123" not in (tmp_path / "boot.json").read_text()
+
+
+def test_bootstrap_rejects_plaintext_in_hash_var(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("VERITYFLUX_JWT_SECRET", SECRET)
+    monkeypatch.setenv("VERITYFLUX_USER_STORE_PATH", str(tmp_path / "plain.json"))
+    monkeypatch.setenv("VERITYFLUX_BOOTSTRAP_ADMIN_EMAIL", "root@acme.io")
+    monkeypatch.setenv("VERITYFLUX_BOOTSTRAP_ADMIN_PASSWORD_HASH", "plaintext-password")
+    resp = client.post("/api/v1/auth/login", json={"email": "root@acme.io", "password": "plaintext-password"})
+    assert resp.status_code == 401
