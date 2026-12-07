@@ -143,6 +143,7 @@ class VerityFluxClient:
         agent_name: str = None,
         timeout: float = 30.0,
         auto_register: bool = True,
+        session_id: str = None,
     ):
         """
         Initialize the VerityFlux client.
@@ -159,6 +160,8 @@ class VerityFluxClient:
         self.api_key = api_key
         self.agent_id = agent_id
         self.agent_name = agent_name or "sdk-agent"
+        # Shared by every agent of one workflow, so cross-agent taint tracking sees the whole flow.
+        self.session_id = session_id
         self.timeout = timeout
         
         if HAS_HTTPX:
@@ -331,7 +334,9 @@ class VerityFluxClient:
         """
         if not self.agent_id:
             raise VerityFluxError("Agent not registered")
-        context = context or {}
+        context = dict(context or {})
+        if self.session_id and not context.get("session_id"):
+            context["session_id"] = self.session_id
         request = {
             "agent_id": self.agent_id,
             "tool_name": tool_name,
@@ -385,6 +390,28 @@ class VerityFluxClient:
                 message=f"Action requires approval: {tool_name}.{action}",
             )
         raise VerityFluxError(f"Unrecognised firewall verdict {decision!r}; failing closed")
+
+    def report_tool_result(
+        self,
+        tool_name: str,
+        parameters: Dict[str, Any] = None,
+        result: Any = None,
+        session_id: str = None,
+    ) -> Dict:
+        """
+        Report a tool's result after it ran. Feeds cross-agent taint tracking: secret data a tool returned is
+        remembered (as fingerprints) for the session, and a later egress call carrying it is blocked.
+        """
+        session = session_id or self.session_id
+        if not session:
+            raise VerityFluxError("report_tool_result needs a session_id (client or call)")
+        return self._request("POST", "/api/v2/observe", json_data={
+            "agent_id": self.agent_id,
+            "session_id": session,
+            "tool_name": tool_name,
+            "arguments": dict(parameters or {}),
+            "result": result,
+        })
 
     def request_approval(
         self,

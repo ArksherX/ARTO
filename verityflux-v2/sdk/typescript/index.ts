@@ -400,6 +400,21 @@ export class VerityFluxClient {
   // Event Reporting
   // ===========================================================================
   
+  /** Report a tool's result after it ran (feeds cross-agent taint tracking for the session). */
+  async reportToolResult(toolName: string, parameters: Record<string, unknown>, result: unknown,
+                         sessionId: string): Promise<{ observed: boolean; tainted_items_added: number }> {
+    if (!this.agentId) {
+      throw new VerityFluxError('Agent not registered');
+    }
+    return this.request('POST', '/api/v2/observe', {
+      agent_id: this.agentId,
+      session_id: sessionId,
+      tool_name: toolName,
+      arguments: { ...(parameters || {}) },
+      result,
+    });
+  }
+
   async reportEvent(event: SecurityEvent): Promise<{ id: string }> {
     if (!this.agentId) {
       throw new VerityFluxError('Agent not registered');

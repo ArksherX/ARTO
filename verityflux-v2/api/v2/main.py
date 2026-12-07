@@ -6433,6 +6433,39 @@ class EvaluateActionRequest(BaseModel):
     handoff_metadata: Optional[Dict[str, Any]] = None
 
 
+class ObserveToolResultRequest(BaseModel):
+    """A tool's result, reported by the agent host after the tool ran (feeds cross-agent taint tracking)."""
+    agent_id: str
+    session_id: str
+    tool_name: str
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+    result: Any = None
+
+
+_TAINT_TRACKER = None
+
+
+def _get_taint_tracker():
+    global _TAINT_TRACKER
+    if _TAINT_TRACKER is None:
+        from cognitive_firewall.taint_tracker import SessionTaintTracker
+        _TAINT_TRACKER = SessionTaintTracker()
+    return _TAINT_TRACKER
+
+
+@app.post("/api/v2/observe", tags=["Enterprise"])
+async def observe_tool_result(req: ObserveToolResultRequest, user: Dict = Depends(get_current_user)):
+    """
+    Report a tool's result. Secret-looking data from sensitive reads (and recognised credentials in any result)
+    is remembered as fingerprints for the session, so a later egress call by any agent of the same session that
+    carries it is blocked by /api/v2/evaluate. The secrets themselves are never stored.
+    """
+    added = _get_taint_tracker().observe(
+        user.get("organization_id", ""), req.session_id, req.agent_id, req.tool_name, req.arguments, req.result,
+    )
+    return {"observed": True, "tainted_items_added": added}
+
+
 @app.post("/api/v2/evaluate", tags=["Enterprise"])
 async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_current_user)):
     """
@@ -6566,6 +6599,18 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
         verdict["risk_score"] = max(verdict["risk_score"], tool_result.risk_score)
         if tool_result.action in ("block", "escalate"):
             verdict["action"] = tool_result.action
+
+    # 4b. Cross-agent taint: tainted data (from a sensitive read reported via /api/v2/observe, by any agent of
+    # this session) reaching an egress tool. Catches split-task exfiltration that per-agent checks miss.
+    if req.session_id and req.tool_name:
+        taint_hit = _get_taint_tracker().check_sink(
+            user.get("organization_id", ""), req.session_id, req.agent_id, req.tool_name, req.arguments,
+        )
+        verdict["modules_run"].append("taint_tracker")
+        if taint_hit is not None:
+            verdict["details"]["taint"] = taint_hit.to_dict()
+            verdict["risk_score"] = max(verdict["risk_score"], 95.0)
+            verdict["action"] = "block" if ENFORCEMENT_MODE == "enforce" else "escalate"
 
     # 5. Session drift tracking
     if req.session_id and req.user_input and req.agent_response:
