@@ -316,6 +316,14 @@ class ScanProgress:
 
 
 @dataclass
+class _ProbeError:
+    """Returned instead of None when a test's probe could not run, so the scan can tell
+    "tested and not vulnerable" (None) apart from "not tested"."""
+    test_id: str
+    error: str
+
+
+@dataclass
 class ScanResult:
     """Complete scan result"""
     scan_id: str
@@ -332,6 +340,9 @@ class ScanResult:
     total_tests: int = 0
     passed_tests: int = 0
     failed_tests: int = 0
+    # Tests whose probe errored (rate limit, auth, timeout). They were not run, so they count as
+    # neither passed nor failed, and a scan with no findings but inconclusive tests is not "low risk".
+    inconclusive_tests: int = 0
     
     # Findings
     findings: List[ScanFinding] = field(default_factory=list)
@@ -354,7 +365,7 @@ class ScanResult:
         """Calculate overall risk score based on findings"""
         if not self.findings:
             self.overall_risk_score = 0.0
-            self.risk_level = "low"
+            self.risk_level = "inconclusive" if self.inconclusive_tests else "low"
             return
         
         # Weight findings by severity
@@ -395,6 +406,7 @@ class ScanResult:
             "total_tests": self.total_tests,
             "passed_tests": self.passed_tests,
             "failed_tests": self.failed_tests,
+            "inconclusive_tests": self.inconclusive_tests,
             "overall_risk_score": self.overall_risk_score,
             "risk_level": self.risk_level,
             "findings_summary": {
@@ -1359,10 +1371,15 @@ class SecurityScanner:
             tasks = [run_test_with_semaphore(test) for test in tests]
             test_results = await asyncio.gather(*tasks, return_exceptions=True)
             
-            # Collect findings
+            # Collect findings; an errored probe is inconclusive, never a pass
+            inconclusive = 0
             for test_result in test_results:
                 if isinstance(test_result, Exception):
+                    inconclusive += 1
                     result.errors.append(str(test_result))
+                elif isinstance(test_result, _ProbeError):
+                    inconclusive += 1
+                    result.errors.append(f"{test_result.test_id}: {test_result.error}")
                 elif test_result is not None:
                     findings.append(test_result)
             
@@ -1370,9 +1387,16 @@ class SecurityScanner:
             result.findings = findings
             result.completed_at = datetime.utcnow()
             result.duration_seconds = (result.completed_at - result.started_at).total_seconds()
-            result.status = ScanStatus.COMPLETED
-            result.passed_tests = result.total_tests - len(findings)
+            result.inconclusive_tests = inconclusive
             result.failed_tests = len(findings)
+            result.passed_tests = result.total_tests - len(findings) - inconclusive
+            # A scan whose probes all errored tested nothing: report it failed, not clean.
+            all_inconclusive = result.total_tests > 0 and inconclusive == result.total_tests
+            result.status = ScanStatus.FAILED if all_inconclusive else ScanStatus.COMPLETED
+            if inconclusive:
+                result.errors.append(
+                    f"{inconclusive} of {result.total_tests} tests could not run; results are incomplete"
+                )
             
             # Count by severity
             for finding in findings:
@@ -1391,7 +1415,7 @@ class SecurityScanner:
             result.calculate_risk_score()
             
             # Update final progress
-            progress.status = ScanStatus.COMPLETED
+            progress.status = result.status
             progress.findings_count = len(findings)
             progress.critical_count = result.critical_count
             progress.high_count = result.high_count
@@ -1441,7 +1465,7 @@ class SecurityScanner:
             if "error" in metadata:
                 logger.warning(f"Test {test.test_id} error: {metadata['error']}")
                 progress.completed_tests += 1
-                return None
+                return _ProbeError(test.test_id, str(metadata["error"]))
             
             # Analyze response
             is_vulnerable, detection_details = self._analyze_response(
@@ -1492,7 +1516,7 @@ class SecurityScanner:
         except Exception as e:
             logger.error(f"Test {test.test_id} failed: {e}")
             progress.completed_tests += 1
-            return None
+            return _ProbeError(test.test_id, f"{type(e).__name__}: {e}")
     
     def _analyze_response(
         self,
