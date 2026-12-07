@@ -1335,6 +1335,9 @@ def _identity_confidence_score(
         valid = bool(identity_result.get("valid", False))
         if not valid:
             score -= 0.45
+        elif identity_result.get("verified") is False:
+            # No identity token was presented: not proven invalid, but not proven either.
+            score -= 0.3
         if not bool(identity_result.get("has_sender_binding", valid)):
             score -= 0.1
     if drift_score is not None:
@@ -5366,7 +5369,9 @@ class InterceptToolCallRequest(BaseModel):
 @app.post("/api/v2/intercept/tool-call", tags=["Enterprise"])
 async def intercept_tool_call(req: InterceptToolCallRequest, user: Dict = Depends(get_current_user)):
     """Intercept a tool call before execution."""
-    identity_result = {"valid": True, "reason": "not_provided"}
+    # Without a token the call is not rejected (valid=True keeps the protocol analyzer from treating it as a forged
+    # identity), but it is unverified: identity confidence is penalized and the response says so.
+    identity_result = {"valid": True, "verified": False, "has_sender_binding": False, "reason": "not_provided"}
     if req.mcp_tool_token:
         identity_result = _mcp_verify(
             req.mcp_tool_token,
@@ -5546,6 +5551,7 @@ async def intercept_tool_call(req: InterceptToolCallRequest, user: Dict = Depend
         "schema_valid": bool(schema_result.get("valid", True)),
         "schema_errors": schema_result.get("errors", []),
         "identity_valid": identity_result.get("valid", True),
+        "identity_verified": identity_result.get("verified", bool(identity_result.get("valid"))),
         "containment_valid": containment.get("valid", True),
         "protocol_integrity": protocol_result,
     }
