@@ -268,66 +268,68 @@ export class VerityFluxClient {
   // ===========================================================================
   
   async checkAction(request: ActionCheckRequest): Promise<ActionCheckResult> {
+    // Uses the firewall verdict endpoint and fails closed. This previously posted to
+    // /api/v1/soc/events, a stub that never raises an alert, so every action was approved
+    // without evaluation. Network/HTTP errors propagate: no verdict, no tool run.
     if (!this.agentId) {
       throw new VerityFluxError('Agent not registered');
     }
-    
-    // Submit event
-    const eventResult = await this.request<{
-      id: string;
-      alert_id?: string;
-      risk_score: number;
-    }>('POST', '/api/v1/soc/events', {
+    const context: Record<string, any> = request.context || {};
+    const body: Record<string, any> = {
       agent_id: this.agentId,
-      agent_name: this.agentName,
-      event_type: 'tool_call',
       tool_name: request.toolName,
-      action: request.action,
-      parameters: request.parameters || {},
-      decision: 'pending',
-      risk_score: 0,
-      metadata: request.context || {},
-    });
-    
-    // Check if alert was created (high risk)
-    if (eventResult.alert_id) {
-      // Create approval request
-      const approval = await this.request<{
-        id: string;
-        status: string;
-        risk_score: number;
-        risk_level: string;
-      }>('POST', '/api/v1/approvals', {
-        agent_id: this.agentId,
-        agent_name: this.agentName,
-        tool_name: request.toolName,
-        action: request.action,
-        parameters: request.parameters || {},
-        risk_score: eventResult.risk_score || 50,
-        risk_factors: [],
-        violations: [],
-        reasoning: ['Action triggered security alert'],
-      });
-      
-      if (approval.status === 'pending') {
-        throw new ApprovalRequired(
-          approval.id,
-          `Action requires approval: ${request.toolName}.${request.action}`
-        );
-      } else if (approval.status === 'auto_denied') {
-        throw new ActionDenied('Action denied by policy');
+      arguments: { ...(request.parameters || {}) },
+    };
+    for (const key of ['session_id', 'reasoning', 'original_goal', 'user_input']) {
+      if (context[key] !== undefined && context[key] !== null) {
+        body[key] = key === 'reasoning' ? String(context[key]) : context[key];
       }
     }
-    
-    return {
-      decision: 'allow',
-      approved: true,
-      riskScore: eventResult.risk_score || 0,
-      riskLevel: 'low',
-      violations: [],
-      recommendations: [],
-    };
+
+    const verdict = await this.request<{
+      action?: string;
+      risk_score?: number;
+      modules_run?: string[];
+    }>('POST', '/api/v2/evaluate', body);
+
+    const decision = String(verdict?.action ?? '').toLowerCase();
+    const rawRisk = Number(verdict?.risk_score ?? 0);
+    const riskScore = Number.isFinite(rawRisk) ? rawRisk : 100;
+    const riskLevel = riskScore >= 70 ? 'critical' : riskScore >= 40 ? 'high' : riskScore >= 20 ? 'medium' : 'low';
+    const modules = Array.isArray(verdict?.modules_run) ? verdict.modules_run : [];
+
+    if (decision === 'allow') {
+      return { decision: 'allow', approved: true, riskScore, riskLevel, violations: [], recommendations: [] };
+    }
+    if (decision === 'block') {
+      throw new ActionDenied(`Blocked by policy (risk ${riskScore.toFixed(0)})`, modules);
+    }
+    if (decision === 'escalate') {
+      const approval = await this.request<{ id: string; status: string; violations?: string[] }>(
+        'POST', '/api/v1/approvals', {
+          agent_id: this.agentId,
+          agent_name: this.agentName,
+          tool_name: request.toolName,
+          action: request.action,
+          parameters: request.parameters || {},
+          risk_score: riskScore,
+          risk_factors: [],
+          violations: modules,
+          reasoning: ['Firewall verdict escalated for human review'],
+        });
+      const status = String(approval?.status ?? '').toLowerCase();
+      if (status === 'approved') {
+        return { decision: 'allow', approved: true, approvalId: approval.id, riskScore, riskLevel,
+                 violations: [], recommendations: [] };
+      }
+      if (status === 'auto_denied' || status === 'denied' || status === 'rejected') {
+        throw new ActionDenied('Action denied by policy', approval.violations || []);
+      }
+      throw new ApprovalRequired(approval?.id ?? '', `Action requires approval: ${request.toolName}.${request.action}`);
+    }
+    throw new VerityFluxError(`Unrecognised firewall verdict '${decision}'; failing closed`);
   }
+
   
   async requestApproval(request: ApprovalRequest): Promise<string> {
     if (!this.agentId) {
