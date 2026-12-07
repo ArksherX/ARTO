@@ -67,6 +67,10 @@ export VERITYFLUX_OVERSIGHT_API_KEY='<provider-key>'
 export VERITYFLUX_SCORER_PROVIDER='openai'
 export VERITYFLUX_SCORER_MODEL='gpt-4o-mini'
 export VERITYFLUX_SCORER_API_KEY='<provider-key>'
+# Optional: a second judge from a different model family (worst verdict wins)
+export VERITYFLUX_SCORER_SECOND_PROVIDER='nvidia'
+export VERITYFLUX_SCORER_SECOND_MODEL='<model from another family>'
+export VERITYFLUX_SCORER_SECOND_API_KEY='<provider-key>'
 
 # Real semantic embeddings for drift detection (requires the optional
 # sentence-transformers dependency; defaults to the offline hash embedding).
