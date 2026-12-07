@@ -1219,8 +1219,11 @@ class SOCCommandCenter:
     - Playbook automation
     """
     
-    def __init__(self, integration_manager=None):
+    def __init__(self, integration_manager=None, max_events: Optional[int] = None):
         self.integration_manager = integration_manager
+        # Events are kept in memory for listing and metrics; cap them so a long-running server
+        # does not grow without bound. Oldest events are dropped first.
+        self.max_events = max_events or int(os.getenv("VERITYFLUX_SOC_MAX_EVENTS", "10000"))
         
         # Components
         self.correlation_engine = AlertCorrelationEngine()
@@ -1254,8 +1257,10 @@ class SOCCommandCenter:
         4. Trigger playbooks
         5. Send notifications
         """
-        # Store event
+        # Store event (bounded)
         self._events.append(event)
+        if len(self._events) > self.max_events:
+            del self._events[: len(self._events) - self.max_events]
         
         # Update agent metrics
         self.agent_monitor.record_event(
