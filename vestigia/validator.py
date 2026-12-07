@@ -192,13 +192,20 @@ class VestigiaValidator:
         return report
     
     def _load_ledger(self) -> List[Dict]:
-        """Load ledger data"""
+        """Load ledger data: a raw ledger (a list of entries) or a compliance export
+        ({"ledger": [...], ...} from export_compliance_report). Accepting exports lets an
+        auditor recompute the chain from the evidence itself instead of trusting a status
+        field. Any claim the export carries is ignored; only the entries are checked."""
         try:
             with open(self.ledger_path, 'r') as f:
                 data = json.load(f)
-                return data if isinstance(data, list) else []
         except (FileNotFoundError, json.JSONDecodeError):
             return []
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict) and isinstance(data.get('ledger'), list):
+            return data['ledger']
+        return []
     
     def _validate_hash_chain(self, ledger: List[Dict], report: ValidationReport):
         """
