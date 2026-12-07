@@ -2028,6 +2028,38 @@
         "title": "NotificationRequest",
         "type": "object"
       },
+      "ObserveToolResultRequest": {
+        "description": "A tool's result, reported by the agent host after the tool ran (feeds cross-agent taint tracking).",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "arguments": {
+            "additionalProperties": true,
+            "title": "Arguments",
+            "type": "object"
+          },
+          "result": {
+            "title": "Result"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "tool_name": {
+            "title": "Tool Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "session_id",
+          "tool_name"
+        ],
+        "title": "ObserveToolResultRequest",
+        "type": "object"
+      },
       "OidcExchangeRequest": {
         "properties": {
           "code": {
@@ -5628,7 +5660,7 @@
     },
     "/api/v1/soc/alerts": {
       "get": {
-        "description": "List security alerts",
+        "description": "List security alerts for the caller's organization.",
         "operationId": "list_alerts_api_v1_soc_alerts_get",
         "parameters": [
           {
@@ -5874,7 +5906,7 @@
     },
     "/api/v1/soc/events": {
       "get": {
-        "description": "List security events",
+        "description": "List security events for the caller's organization, newest first.",
         "operationId": "list_security_events_api_v1_soc_events_get",
         "parameters": [
           {
@@ -6001,7 +6033,7 @@
         ]
       },
       "post": {
-        "description": "Ingest a security event from an agent",
+        "description": "Ingest a security event from an agent. Events are correlated into alerts; high or critical\nalerts (or 5+ correlated events) open an incident.",
         "operationId": "ingest_security_event_api_v1_soc_events_post",
         "requestBody": {
           "content": {
@@ -6049,7 +6081,7 @@
     },
     "/api/v1/soc/incidents": {
       "get": {
-        "description": "List incidents",
+        "description": "List incidents for the caller's organization.",
         "operationId": "list_incidents_api_v1_soc_incidents_get",
         "parameters": [
           {
@@ -6257,7 +6289,7 @@
         ]
       },
       "patch": {
-        "description": "Update incident (status, assignment, etc.)",
+        "description": "Update incident (status, assignment, comment, root cause, resolution summary)",
         "operationId": "update_incident_api_v1_soc_incidents__incident_id__patch",
         "parameters": [
           {
@@ -7803,6 +7835,54 @@
           }
         },
         "summary": "Get Mcp Status",
+        "tags": [
+          "Enterprise"
+        ]
+      }
+    },
+    "/api/v2/observe": {
+      "post": {
+        "description": "Report a tool's result. Secret-looking data from sensitive reads (and recognised credentials in any result)\nis remembered as fingerprints for the session, so a later egress call by any agent of the same session that\ncarries it is blocked by /api/v2/evaluate. The secrets themselves are never stored.",
+        "operationId": "observe_tool_result_api_v2_observe_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObserveToolResultRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Observe Tool Result",
         "tags": [
           "Enterprise"
         ]
