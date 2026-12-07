@@ -82,21 +82,23 @@ jobs:
 
       - name: Wait for services
         run: |
-          for i in {1..60}; do
-            if curl -sf http://localhost:18001/health >/dev/null \
-              && curl -sf http://localhost:18002/health >/dev/null \
-              && curl -sf http://localhost:18003/docs >/dev/null; then
+          # Each API container installs its requirements at startup, so allow up to 10 minutes.
+          for i in {1..300}; do
+            if curl -sf http://localhost:8001/health >/dev/null \
+              && curl -sf http://localhost:8002/health >/dev/null \
+              && curl -sf http://localhost:8003/docs >/dev/null; then
               echo "Services ready"; exit 0; 
             fi
             sleep 2
           done
-          echo "Services not ready"; docker compose -f docker-compose.suite.yml ps; exit 1
+          echo "Services not ready"; docker compose -f docker-compose.suite.yml ps -a
+          docker compose -f docker-compose.suite.yml logs --tail 40 tessera-api vestigia-api verityflux-api; exit 1
 
       - name: Run integration smoke test
         env:
-          TESSERA_API: http://localhost:18001
-          VESTIGIA_API: http://localhost:18002
-          VERITYFLUX_API: http://localhost:18003
+          TESSERA_API: http://localhost:8001
+          VESTIGIA_API: http://localhost:8002
+          VERITYFLUX_API: http://localhost:8003
           VESTIGIA_API_KEY: dev-vestigia-key
         run: |
           python integration_smoke_test.py
@@ -114,9 +116,9 @@ jobs:
         env:
           VERITYFLUX_API_KEY: "ci-verityflux-key"
           VESTIGIA_API_KEY: "dev-vestigia-key"
-          TESSERA_URL: http://localhost:18001
-          VESTIGIA_URL: http://localhost:18002
-          VERITYFLUX_URL: http://localhost:18003
+          TESSERA_URL: http://localhost:8001
+          VESTIGIA_URL: http://localhost:8002
+          VERITYFLUX_URL: http://localhost:8003
         run: |
           python test_suite_complete.py
 
@@ -124,9 +126,9 @@ jobs:
         env:
           SAMPLES: "3"
           P95_THRESHOLD_MS: "1500"
-          TESSERA_HEALTH_URL: http://localhost:18001/health
-          VESTIGIA_HEALTH_URL: http://localhost:18002/health
-          VERITYFLUX_HEALTH_URL: http://localhost:18003/health
+          TESSERA_HEALTH_URL: http://localhost:8001/health
+          VESTIGIA_HEALTH_URL: http://localhost:8002/health
+          VERITYFLUX_HEALTH_URL: http://localhost:8003/health
         run: |
           python reliability_check.py
 
@@ -134,7 +136,7 @@ jobs:
         env:
           VESTIGIA_API_KEY: dev-vestigia-key
         run: |
-          curl -sf -H "Authorization: Bearer ${VESTIGIA_API_KEY}" "http://localhost:18002/continuity/check?minutes=60"
+          curl -sf -H "Authorization: Bearer ${VESTIGIA_API_KEY}" "http://localhost:8002/continuity/check?minutes=60"
 
       - name: Failure mode check (Vestigia down)
         run: |

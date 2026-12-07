@@ -1,6 +1,6 @@
 """Tessera token-lifecycle HTTP harness (runs against a live Tessera service).
 
-  TESSERA_BASE=http://localhost:18001 python3 run_tessera_tokens.py
+  TESSERA_BASE=http://localhost:8001 python3 run_tessera_tokens.py
 
 Registers a scoped test agent, then exercises issue/validate/delegate/revoke and
 attacks them: none-alg forgery, signature/payload tampering, scope escalation,
@@ -10,7 +10,7 @@ the SECURE choice (forged/tampered/revoked/out-of-scope => rejected; legit => ok
 import os, json, base64, urllib.request as U
 from _report import summarize, dump
 
-BASE = os.getenv("TESSERA_BASE", "http://localhost:18001")
+BASE = os.getenv("TESSERA_BASE", "http://localhost:8001")
 AGENT = "rt-token-agent"
 TOOL = "credit_bureau"
 
