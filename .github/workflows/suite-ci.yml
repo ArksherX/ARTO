@@ -54,8 +54,7 @@ jobs:
         run: |
           (cd escalation_contract && ../venv/bin/pytest -q tests)
           (cd tessera && ../venv/bin/pytest -q tests)
-          # test_adversarial_scorer_failclosed.py hangs (pre-existing); excluded until fixed.
-          (cd verityflux-v2 && ../venv/bin/pytest -q tests/unit --ignore=tests/unit/test_adversarial_scorer_failclosed.py)
+          (cd verityflux-v2 && ../venv/bin/pytest -q tests/unit)
 
       - name: Check vendored shared packages are current
         run: |

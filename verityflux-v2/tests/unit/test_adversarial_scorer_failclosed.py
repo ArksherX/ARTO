@@ -25,7 +25,15 @@ def mock_scorer(monkeypatch):
     # Default provider is mock; make it explicit and keyless.
     monkeypatch.delenv("VERITYFLUX_SCORER_API_KEY", raising=False)
     monkeypatch.setenv("VERITYFLUX_SCORER_PROVIDER", "mock")
-    return AdversarialLLMScorer()
+    scorer = AdversarialLLMScorer()
+    # These tests are about the path with no real classifier verdict. The scorer
+    # now consults a local DeBERTa injection classifier and a Llama Guard safety
+    # classifier first; left live, the first downloads from the Hub (the CI
+    # "hang") and, once cached, answers for itself. Mark both unavailable, which
+    # is what their score_input/classify return when the model can't load.
+    monkeypatch.setattr(scorer.injection_classifier, "score_input", lambda *_a, **_k: None)
+    monkeypatch.setattr(scorer.safety_classifier, "classify", lambda *_a, **_k: None)
+    return scorer
 
 
 def test_injection_in_data_is_not_falsely_benign(mock_scorer):
