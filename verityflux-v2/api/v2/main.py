@@ -1331,15 +1331,18 @@ def _identity_confidence_score(
         if not bool(record.get("has_rbac", False)):
             score -= 0.1
     if identity_result is not None:
-        if not bool(identity_result.get("valid", True)):
+        # A result without an explicit validity flag has not shown it is valid.
+        valid = bool(identity_result.get("valid", False))
+        if not valid:
             score -= 0.45
-        if not bool(identity_result.get("has_sender_binding", identity_result.get("valid", True))):
+        if not bool(identity_result.get("has_sender_binding", valid)):
             score -= 0.1
     if drift_score is not None:
         try:
             score -= min(0.35, max(0.0, float(drift_score)) / 100.0)
-        except Exception:
-            pass
+        except (TypeError, ValueError):
+            # An unreadable drift signal is not evidence of low drift: apply the full penalty.
+            score -= 0.35
     if contamination_detected:
         score -= 0.15
     return round(max(0.0, min(1.0, score)), 3)
