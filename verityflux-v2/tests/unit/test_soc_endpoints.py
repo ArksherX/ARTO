@@ -21,9 +21,10 @@ ORG_B = {"user_id": "bob", "organization_id": "org-b", "role": "admin"}
 
 
 @pytest.fixture
-def api(monkeypatch):
+def api(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     monkeypatch.setattr(main, "_SOC_CENTER", None)
+    monkeypatch.setenv("VERITYFLUX_SOC_STATE_PATH", str(tmp_path / "soc_state.json"))
     state = {"user": ORG_A}
     main.app.dependency_overrides[main.get_current_user] = lambda: state["user"]
     # The global auth middleware requires a credential header; the overridden dependency decides who it is.
@@ -129,3 +130,31 @@ def test_event_store_is_bounded():
     for i in range(10):
         asyncio.run(soc.process_event(SecurityEvent(organization_id="o", agent_id=f"a{i}")))
     assert len(soc._events) == 3 and soc._events[-1].agent_id == "a9"
+
+
+def test_alerts_and_incidents_survive_a_restart(api, monkeypatch):
+    """SOC state was in memory only: a container restart lost every alert and incident."""
+    a = api(ORG_A)
+    ingested = a.post("/api/v1/soc/events", json=_event()).json()
+    assert ingested["alert_created"]
+    created = a.post("/api/v1/soc/incidents", json={
+        "title": "Exfil attempt", "description": "split-task", "incident_type": "data_exfiltration",
+        "priority": "p2_high"}).json()
+    a.post(f"/api/v1/soc/incidents/{created['id']}/comments", json={"content": "triaging"})
+
+    monkeypatch.setattr(main, "_SOC_CENTER", None)  # simulate a restart: the engine is rebuilt from the store
+
+    alerts = a.get("/api/v1/soc/alerts").json()
+    assert ingested["alert_id"] in [x["id"] for x in alerts["items"]]
+    incident = a.get(f"/api/v1/soc/incidents/{created['id']}").json()
+    assert incident["number"] == created["number"]
+    timeline = a.get(f"/api/v1/soc/incidents/{created['id']}/timeline").json()
+    assert any(c["content"] == "triaging" for c in timeline["comments"])
+    assert api(ORG_B).get(f"/api/v1/soc/incidents/{created['id']}").status_code == 404  # still tenant-isolated
+    assert len(main._soc()._events) == 1
+
+
+def test_corrupt_state_does_not_break_startup(api, tmp_path):
+    (tmp_path / "soc_state.json").write_text('{"alerts": {"x": {"severity": "not-a-level", "id": "x"}}, "incidents": 7}')
+    a = api(ORG_A)
+    assert a.get("/api/v1/soc/alerts").status_code == 200

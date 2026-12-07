@@ -19,8 +19,9 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List, Tuple, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields as dc_fields
 from enum import Enum
+import typing
 from collections import defaultdict
 import uuid
 import hashlib
@@ -1207,6 +1208,47 @@ class AgentMonitor:
 # SOC COMMAND CENTER
 # =============================================================================
 
+# =============================================================================
+# PERSISTENCE HELPERS
+# =============================================================================
+
+def _dc_dump(obj) -> dict:
+    """Every field of a SOC dataclass as JSON-safe values (datetimes as ISO text, enums as their values)."""
+    out = {}
+    for f in dc_fields(obj):
+        value = getattr(obj, f.name)
+        if isinstance(value, datetime):
+            value = value.isoformat()
+        elif isinstance(value, Enum):
+            value = value.value
+        out[f.name] = value
+    return out
+
+
+def _dc_load(cls, data: dict):
+    """Rebuild a SOC dataclass from _dc_dump output; unknown keys are ignored, bad values keep the default."""
+    hints = typing.get_type_hints(cls)
+    kwargs = {}
+    for f in dc_fields(cls):
+        if f.name not in data:
+            continue
+        value, hint = data[f.name], hints.get(f.name)
+        try:
+            if hint is datetime and isinstance(value, str):
+                value = datetime.fromisoformat(value)
+            elif isinstance(hint, type) and issubclass(hint, Enum) and value is not None:
+                value = hint(value)
+        except (ValueError, TypeError):
+            continue
+        kwargs[f.name] = value
+    obj = cls(**kwargs)
+    # __post_init__ may recompute derived fields (e.g. incident SLA deadlines); the stored values win.
+    for name in ("response_due_at", "resolution_due_at"):
+        if name in kwargs and hasattr(obj, name):
+            setattr(obj, name, kwargs[name])
+    return obj
+
+
 class SOCCommandCenter:
     """
     Main SOC Command Center orchestrating all security operations
@@ -1243,6 +1285,46 @@ class SOCCommandCenter:
         self._running = False
         self._event_queue: asyncio.Queue = None
     
+    # =========================================================================
+    # PERSISTENCE
+    # =========================================================================
+
+    def snapshot(self, max_events: Optional[int] = None) -> Dict[str, Any]:
+        """Alerts, incidents and the most recent events as one JSON document (for a restart-safe store)."""
+        keep = max_events if max_events is not None else int(os.getenv("VERITYFLUX_SOC_PERSIST_EVENTS", "1000"))
+        events = self._events[-keep:] if keep > 0 else []
+        alert_keys = {key: alert.id for key, alert in self.correlation_engine._active_alerts.items()}
+        return {
+            "version": 1,
+            "events": [_dc_dump(e) for e in events],
+            "alerts": {aid: _dc_dump(a) for aid, a in self._alerts.items()},
+            "active_alert_keys": alert_keys,
+            "incidents": {iid: _dc_dump(i) for iid, i in self.incident_manager._incidents.items()},
+            "incident_counter": self.incident_manager._incident_counter,
+        }
+
+    def restore(self, state: Optional[Dict[str, Any]]) -> None:
+        """Load a snapshot(). Corrupt entries are skipped rather than failing startup."""
+        if not isinstance(state, dict):
+            return
+        def _load_all(cls, rows):
+            out = []
+            for row in rows:
+                try:
+                    out.append(_dc_load(cls, row))
+                except Exception as e:
+                    logger.warning(f"Skipping unreadable SOC {cls.__name__}: {e}")
+            return out
+        self._events = _load_all(SecurityEvent, state.get("events") or [])[-self.max_events:]
+        self._alerts = {a.id: a for a in _load_all(Alert, (state.get("alerts") or {}).values())}
+        self.correlation_engine._active_alerts = {
+            key: self._alerts[aid] for key, aid in (state.get("active_alert_keys") or {}).items() if aid in self._alerts
+        }
+        self.incident_manager._incidents = {
+            i.id: i for i in _load_all(Incident, (state.get("incidents") or {}).values())
+        }
+        self.incident_manager._incident_counter = int(state.get("incident_counter") or 0)
+
     # =========================================================================
     # EVENT PROCESSING
     # =========================================================================

@@ -713,6 +713,7 @@ _GLOBAL_DOC_PATHS = {
     "soc_agents.json": _agent_store_path,
     "policy.json": _policy_path,
     "users.json": _user_store_path,
+    "soc_state.json": lambda: FSPath(os.getenv("VERITYFLUX_SOC_STATE_PATH") or BASE_DIR / "data" / "soc_state.json"),
 }
 
 
@@ -3665,8 +3666,34 @@ def _soc():
     global _SOC_CENTER
     if _SOC_CENTER is None:
         from core.soc.soc_command_center import SOCCommandCenter
-        _SOC_CENTER = SOCCommandCenter()
+        center = SOCCommandCenter()
+        # Alerts, incidents and recent events survive a restart (files, or Postgres with VERITYFLUX_DB_DSN).
+        try:
+            center.restore(_doc_store().read(None, "soc_state.json"))
+        except Exception as exc:
+            logger.warning(f"SOC state could not be restored; starting empty: {exc}")
+        _SOC_CENTER = center
     return _SOC_CENTER
+
+
+def _soc_save() -> None:
+    """Persist SOC state after a change. Multiple API replicas: last writer wins (no cross-replica merge)."""
+    if _SOC_CENTER is None:
+        return
+    try:
+        _doc_store().write(None, "soc_state.json", _SOC_CENTER.snapshot())
+    except Exception as exc:
+        logger.error(f"SOC state could not be saved: {exc}")
+
+
+@app.middleware("http")
+async def _persist_soc_changes(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if (request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status_code < 400
+            and path.startswith("/api/v1/soc/") and not path.startswith("/api/v1/soc/agents")):
+        _soc_save()
+    return response
 
 
 def _soc_enum(enum_cls, value, default=None, field_name="value"):
