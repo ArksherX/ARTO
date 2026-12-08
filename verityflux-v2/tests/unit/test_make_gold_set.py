@@ -68,3 +68,14 @@ def test_labelling_never_reads_the_key(tmp_path):
     write_round(sample(ROWS, 4), tmp_path)
     (tmp_path / "key.jsonl").unlink()  # labelling must work without the key present
     assert label(tmp_path, ask=lambda _p: "b", show=lambda *_a: None) == 0
+
+
+def test_benign_share_and_exclusion_for_later_rounds():
+    rows = [{"text": f"a{i}", "label": "ATTACK"} for i in range(50)] + \
+           [{"text": f"b{i}", "label": "SAFE"} for i in range(50)]
+    first = sample(rows, 20)
+    second = sample(rows, 40, seed=1, benign_share=0.75, exclude_texts={r["text"] for r in first},
+                    id_prefix="r2-")
+    assert sum(r["label"] == "benign" for r in second) == 30 and len(second) == 40
+    assert not {r["text"] for r in second} & {r["text"] for r in first}
+    assert all(r["id"].startswith("r2-") for r in second)

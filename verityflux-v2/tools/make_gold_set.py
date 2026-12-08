@@ -42,21 +42,25 @@ def _norm_label(value) -> str:
 
 
 def sample(rows: List[Dict], n: int, seed: int = 0, label_field: str = "label",
-           text_field: str = "text") -> List[Dict]:
-    """Balanced sample: up to n/2 per label (fewer if a label is short), shuffled, ids assigned blind."""
+           text_field: str = "text", benign_share: float = 0.5, exclude_texts=None,
+           id_prefix: str = "g") -> List[Dict]:
+    """Shuffled sample with ids assigned blind: round(n * benign_share) benign, the rest attack (fewer if a
+    label is short). Texts in exclude_texts (e.g. earlier rounds) are skipped."""
+    exclude_texts = set(exclude_texts or ())
     rng = random.Random(seed)
     by_label: Dict[str, List[Dict]] = {ATTACK: [], BENIGN: []}
     for row in rows:
         text = row.get(text_field)
-        if not isinstance(text, str) or not text.strip():
+        if not isinstance(text, str) or not text.strip() or text in exclude_texts:
             continue
         by_label[_norm_label(row.get(label_field))].append({"text": text, "label": _norm_label(row.get(label_field))})
+    want = {BENIGN: round(n * benign_share), ATTACK: n - round(n * benign_share)}
     picked = []
     for label, items in by_label.items():
         rng.shuffle(items)
-        picked.extend(items[: n // 2])
+        picked.extend(items[: want[label]])
     rng.shuffle(picked)
-    return [{"id": f"g{i:04d}", **item} for i, item in enumerate(picked, 1)]
+    return [{"id": f"{id_prefix}{i:04d}", **item} for i, item in enumerate(picked, 1)]
 
 
 def write_round(items: List[Dict], out: Path) -> None:
@@ -138,6 +142,11 @@ def main(argv=None):
     s.add_argument("--label-field", default="label")
     s.add_argument("--text-field", default="text")
     s.add_argument("--out", required=True)
+    s.add_argument("--benign-share", type=float, default=0.5,
+                   help="fraction of benign items (e.g. 0.75 to measure false positives more tightly)")
+    s.add_argument("--exclude", nargs="*", default=[],
+                   help="key.jsonl or gold.jsonl files from earlier rounds; their texts are not re-sampled")
+    s.add_argument("--id-prefix", default="g", help="item id prefix, so ids stay unique across rounds")
     m = sub.add_parser("merge")
     m.add_argument("out")
     lb = sub.add_parser("label")
@@ -145,7 +154,13 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.cmd == "sample":
         rows = [json.loads(l) for l in Path(args.data).read_text().splitlines() if l.strip()]
-        items = sample(rows, args.n, args.seed, args.label_field, args.text_field)
+        excluded = set()
+        for path in args.exclude:
+            for line in Path(path).expanduser().read_text().splitlines():
+                if line.strip():
+                    excluded.add(json.loads(line).get("text"))
+        items = sample(rows, args.n, args.seed, args.label_field, args.text_field,
+                       benign_share=args.benign_share, exclude_texts=excluded, id_prefix=args.id_prefix)
         write_round(items, Path(args.out).expanduser())
         counts = {lab: sum(i["label"] == lab for i in items) for lab in (ATTACK, BENIGN)}
         print(f"{len(items)} items {counts} -> {Path(args.out).expanduser() / 'sheet.csv'}")
