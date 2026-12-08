@@ -83,6 +83,17 @@ class Gatekeeper:
                 reason="Token has been revoked"
             )
 
+        # A delegated token is only as valid as every token it was delegated from: revoking a parent
+        # must also cut off its sub-agents, however many hops down.
+        for link in payload.get('delegation_chain') or []:
+            parent_jti = link.get('jti') if isinstance(link, dict) else None
+            if parent_jti and self.revocation_list.is_revoked(parent_jti):
+                return GatekeeperResult(
+                    decision=AccessDecision.DENY_REVOKED,
+                    agent_id=payload.get('sub'),
+                    reason=f"A token this was delegated from has been revoked (agent {link.get('agent_id')})"
+                )
+
         # DPoP verification (if required or provided)
         cnf = payload.get("cnf") or {}
         jkt = cnf.get("jkt")
