@@ -30,6 +30,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path as FSPath
 from urllib.parse import urlparse
 
+# Run as `python api/v2/main.py`, Python puts api/v2 (not the package root) on the import path, so
+# top-level modules such as trace_context and core.* fail to import unless PYTHONPATH is set. The suite
+# images set it; the quickstart and a plain source checkout did not. Make the root importable either way.
+import sys as _sys
+_PACKAGE_ROOT = str(FSPath(__file__).resolve().parents[2])
+if _PACKAGE_ROOT not in _sys.path:
+    _sys.path.insert(0, _PACKAGE_ROOT)
+
 # FastAPI
 import trace_context as _tc
 
