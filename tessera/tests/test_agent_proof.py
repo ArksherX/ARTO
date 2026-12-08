@@ -126,3 +126,17 @@ def test_sdk_attaches_a_verifiable_proof(monkeypatch, keys):
     proof = sent["body"]["agent_proof"]
     payload = token_request_payload(AGENT, TOOL, proof["timestamp"], proof["nonce"])
     assert verify_payload(public_pem, payload, proof["signature"])
+
+
+@pytest.mark.parametrize("marker", [("TESSERA_ENV", "production"), ("MLRT_MODE", "prod"), ("SUITE_STRICT_MODE", "true")])
+def test_any_production_marker_closes_registration_and_token_minting(monkeypatch, marker):
+    """Setting only TESSERA_ENV=production used to leave both open (they keyed off strict mode alone)."""
+    for name in ("TESSERA_ENV", "MLRT_MODE", "MODE", "SUITE_STRICT_MODE",
+                 "TESSERA_REQUIRE_REGISTRATION_AUTH", "TESSERA_REQUIRE_AGENT_PROOF"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(*marker)
+    c = TestClient(app)
+    reg = c.post("/agents/register", json={"agent_id": "x", "owner": "o", "allowed_tools": ["read_csv"]})
+    assert reg.status_code == 401
+    tok = c.post("/tokens/request", json={"agent_id": AGENT, "tool": TOOL})
+    assert tok.status_code == 401 and "agent_proof" in tok.text
