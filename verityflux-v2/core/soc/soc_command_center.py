@@ -1326,6 +1326,107 @@ class SOCCommandCenter:
         self.incident_manager._incident_counter = int(state.get("incident_counter") or 0)
 
     # =========================================================================
+    # SHARED STORE (several API instances)
+    # =========================================================================
+
+    # Revisions come from one shared counter, but concurrent transactions can commit out of order; re-reading
+    # this many revisions below the last one seen catches late commits. Re-applied rows are no-ops.
+    SYNC_OVERLAP = 500
+
+    def attach_store(self, store, event_keep: Optional[int] = None) -> None:
+        """Share alerts, incidents and events with other instances through `store` (see core/soc/soc_store.py)."""
+        self._store = store
+        self._event_keep = event_keep if event_keep is not None else int(
+            os.getenv("VERITYFLUX_SOC_PERSIST_EVENTS", "1000"))
+        self._item_rev = 0
+        self._event_rev = 0
+        self._synced_hash: Dict[str, str] = {}
+        self._persisted_event_ids: set = {e.id for e in self._events}
+
+    @staticmethod
+    def _doc_hash(doc: Dict[str, Any]) -> str:
+        return hashlib.sha256(json.dumps(doc, sort_keys=True, default=str).encode()).hexdigest()
+
+    def _alert_doc(self, alert: Alert) -> Dict[str, Any]:
+        keys = sorted(k for k, a in self.correlation_engine._active_alerts.items() if a.id == alert.id)
+        return {"alert": _dc_dump(alert), "active_keys": keys}
+
+    def _current_items(self) -> Dict[str, Tuple[str, str, str, Dict[str, Any]]]:
+        items = {}
+        for alert in self._alerts.values():
+            items[f"alert:{alert.id}"] = ("alert", alert.id, alert.organization_id, self._alert_doc(alert))
+        for inc in self.incident_manager._incidents.values():
+            items[f"incident:{inc.id}"] = ("incident", inc.id, inc.organization_id, {"incident": _dc_dump(inc)})
+        return items
+
+    def sync_from_store(self) -> int:
+        """Pull items and events other instances changed. Returns how many items changed locally."""
+        store = getattr(self, "_store", None)
+        if store is None:
+            return 0
+        changed = 0
+        for rev, kind, item_id, _org, doc in store.changed_since(max(0, self._item_rev - self.SYNC_OVERLAP)):
+            self._item_rev = max(self._item_rev, rev)
+            key = f"{kind}:{item_id}"
+            digest = self._doc_hash(doc)
+            if self._synced_hash.get(key) == digest:
+                continue
+            try:
+                if kind == "alert":
+                    alert = _dc_load(Alert, doc.get("alert") or {})
+                    engine = self.correlation_engine
+                    for k in [k for k, a in engine._active_alerts.items() if a.id == alert.id]:
+                        del engine._active_alerts[k]
+                    for k in doc.get("active_keys") or []:
+                        engine._active_alerts[k] = alert
+                    self._alerts[alert.id] = alert
+                elif kind == "incident":
+                    inc = _dc_load(Incident, doc.get("incident") or {})
+                    self.incident_manager._incidents[inc.id] = inc
+                else:
+                    continue
+            except Exception as e:
+                logger.warning(f"Skipping unreadable SOC {kind} {item_id}: {e}")
+                continue
+            self._synced_hash[key] = digest
+            changed += 1
+        new_events = []
+        for rev, event_id, _org, doc in store.events_since(max(0, self._event_rev - self.SYNC_OVERLAP)):
+            self._event_rev = max(self._event_rev, rev)
+            if event_id in self._persisted_event_ids:
+                continue
+            try:
+                new_events.append(_dc_load(SecurityEvent, doc))
+                self._persisted_event_ids.add(event_id)
+            except Exception as e:
+                logger.warning(f"Skipping unreadable SOC event {event_id}: {e}")
+        if new_events:
+            self._events.extend(new_events)
+            self._events.sort(key=lambda e: e.timestamp)
+            if len(self._events) > self.max_events:
+                del self._events[: len(self._events) - self.max_events]
+        return changed
+
+    def flush_to_store(self) -> int:
+        """Write only the items and events this instance changed. Returns how many items were written."""
+        store = getattr(self, "_store", None)
+        if store is None:
+            return 0
+        dirty = []
+        hashes = {}
+        for key, (kind, item_id, org, doc) in self._current_items().items():
+            digest = self._doc_hash(doc)
+            if self._synced_hash.get(key) != digest:
+                dirty.append((kind, item_id, org, doc))
+                hashes[key] = digest
+        store.upsert_items(dirty)
+        self._synced_hash.update(hashes)
+        events = [(e.id, e.organization_id, _dc_dump(e)) for e in self._events if e.id not in self._persisted_event_ids]
+        store.append_events(events, self._event_keep)
+        self._persisted_event_ids.update(e[0] for e in events)
+        return len(dirty)
+
+    # =========================================================================
     # EVENT PROCESSING
     # =========================================================================
     

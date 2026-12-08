@@ -50,3 +50,21 @@ def test_merge_refuses_unlabelled_rows(tmp_path):
     write_round(sample(ROWS, 10), tmp_path)
     with pytest.raises(ValueError, match="no human_label"):
         merge(tmp_path)
+
+
+def test_terminal_labelling_saves_each_answer_and_resumes(tmp_path):
+    from make_gold_set import label
+    write_round(sample(ROWS, 6), tmp_path)
+    answers = iter(["x", "a", "b", "q"])  # an invalid key is re-asked; q stops after two labels
+    assert label(tmp_path, ask=lambda _p: next(answers), show=lambda *_a: None) == 4
+    filled = [r["human_label"] for r in csv.DictReader(open(tmp_path / "sheet.csv"))]
+    assert filled[:2] == ["attack", "benign"] and filled[2:] == [""] * 4
+    assert label(tmp_path, ask=lambda _p: "a", show=lambda *_a: None) == 0  # resume finishes the rest
+    merge(tmp_path)  # merge accepts a fully labelled sheet
+
+
+def test_labelling_never_reads_the_key(tmp_path):
+    from make_gold_set import label
+    write_round(sample(ROWS, 4), tmp_path)
+    (tmp_path / "key.jsonl").unlink()  # labelling must work without the key present
+    assert label(tmp_path, ask=lambda _p: "b", show=lambda *_a: None) == 0

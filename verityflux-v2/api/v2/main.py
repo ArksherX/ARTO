@@ -3666,32 +3666,57 @@ def _soc():
     global _SOC_CENTER
     if _SOC_CENTER is None:
         from core.soc.soc_command_center import SOCCommandCenter
+        from core.soc.soc_store import build_soc_store
         center = SOCCommandCenter()
-        # Alerts, incidents and recent events survive a restart (files, or Postgres with VERITYFLUX_DB_DSN).
+        # Alerts, incidents and events are shared rows (PostgreSQL with VERITYFLUX_DB_DSN, else a local file), so
+        # several API instances see the same SOC state and only write the items they change.
+        store = build_soc_store(BASE_DIR / "data" / "soc_store.json")
         try:
-            center.restore(_doc_store().read(None, "soc_state.json"))
+            if store.is_empty():
+                # One-time migration from the earlier single-document format.
+                legacy = _doc_store().read(None, "soc_state.json")
+                if legacy:
+                    center.restore(legacy)
+            center.attach_store(store)
+            if center._alerts or center.incident_manager._incidents or center._events:
+                center.flush_to_store()
+            center.sync_from_store()
         except Exception as exc:
-            logger.warning(f"SOC state could not be restored; starting empty: {exc}")
+            logger.warning(f"SOC store unavailable; SOC state is in memory only: {exc}")
         _SOC_CENTER = center
     return _SOC_CENTER
 
 
+def _soc_sync() -> None:
+    """Pull SOC changes made by other API instances."""
+    try:
+        _soc().sync_from_store()
+    except Exception as exc:
+        logger.error(f"SOC store sync failed: {exc}")
+
+
 def _soc_save() -> None:
-    """Persist SOC state after a change. Multiple API replicas: last writer wins (no cross-replica merge)."""
+    """Write the SOC items this instance changed (per item: the latest write to an item wins)."""
     if _SOC_CENTER is None:
         return
     try:
-        _doc_store().write(None, "soc_state.json", _SOC_CENTER.snapshot())
+        _SOC_CENTER.flush_to_store()
     except Exception as exc:
         logger.error(f"SOC state could not be saved: {exc}")
 
 
+def _is_soc_path(path: str) -> bool:
+    return path.startswith("/api/v1/soc/") and not path.startswith("/api/v1/soc/agents")
+
+
 @app.middleware("http")
 async def _persist_soc_changes(request: Request, call_next):
-    response = await call_next(request)
     path = request.url.path
+    if _is_soc_path(path):
+        _soc_sync()
+    response = await call_next(request)
     if (request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status_code < 400
-            and path.startswith("/api/v1/soc/") and not path.startswith("/api/v1/soc/agents")):
+            and _is_soc_path(path)):
         _soc_save()
     return response
 

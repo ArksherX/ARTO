@@ -216,10 +216,13 @@ class AdversarialLLMScorer:
                     prompt=prompt,
                     system_prompt=self.SYSTEM_PROMPT,
                     temperature=0.1,
-                    max_tokens=200,
+                    max_tokens=int(os.getenv("VERITYFLUX_SCORER_MAX_TOKENS", "1024")),
                 )
             except Exception as exc:  # a failed judge is an abstention, never a benign verdict
                 response = f"judge error: {exc}"
+            if not isinstance(response, str) or not response.strip():
+                # e.g. a reasoning model that spent its whole token budget thinking: no verdict, so abstain
+                response = "judge error: empty response"
             verdicts.append(self._parse_response(response, input_text, llm=judge))
 
         return self._apply_nemoguard(self._combine_verdicts(verdicts), input_text, context)

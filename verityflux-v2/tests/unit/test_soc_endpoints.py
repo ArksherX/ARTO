@@ -25,6 +25,8 @@ def api(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     monkeypatch.setattr(main, "_SOC_CENTER", None)
     monkeypatch.setenv("VERITYFLUX_SOC_STATE_PATH", str(tmp_path / "soc_state.json"))
+    monkeypatch.setenv("VERITYFLUX_SOC_STORE_PATH", str(tmp_path / "soc_store.json"))
+    monkeypatch.delenv("VERITYFLUX_DB_DSN", raising=False)
     state = {"user": ORG_A}
     main.app.dependency_overrides[main.get_current_user] = lambda: state["user"]
     # The global auth middleware requires a credential header; the overridden dependency decides who it is.

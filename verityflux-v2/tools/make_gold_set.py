@@ -4,7 +4,9 @@
      python tools/make_gold_set.py sample data.jsonl --n 60 --out ~/gold/round1
    Writes sheet.csv (id, text, human_label empty) to label, and key.jsonl (id, text, label) that the labeller
    must not open until done.
-2. Fill human_label in sheet.csv with "attack" or "benign" (one per row, no skipping).
+2. Fill human_label in sheet.csv with "attack" or "benign" (one per row, no skipping), either in a spreadsheet or
+   one item at a time in the terminal (saves after every answer, so you can stop and resume):
+     python tools/make_gold_set.py label ~/gold/round1
 3. Merge into the efficacy-report format:
      python tools/make_gold_set.py merge ~/gold/round1
    Writes gold.jsonl (id, text, label, human_label) and prints raw agreement. Then:
@@ -89,6 +91,43 @@ def merge(out: Path) -> Dict:
             "disagreements": [r["id"] for r in merged if r["label"] != r["human_label"]]}
 
 
+def label(out: Path, ask=input, show=print) -> int:
+    """Terminal labelling over sheet.csv only (key.jsonl is never read). Returns how many rows are still empty."""
+    path = out / "sheet.csv"
+    with open(path, newline="") as f:
+        rows = list(csv.DictReader(f))
+
+    def save():
+        tmp = path.with_suffix(".tmp")
+        with open(tmp, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=["id", "text", "human_label"])
+            w.writeheader()
+            w.writerows(rows)
+        tmp.replace(path)
+
+    todo = [r for r in rows if not (r.get("human_label") or "").strip()]
+    done = len(rows) - len(todo)
+    for r in todo:
+        done += 1
+        show("\n" + "=" * 80)
+        show(f"[{done}/{len(rows)}] {r['id']}")
+        show("-" * 80)
+        show(r["text"])
+        show("-" * 80)
+        while True:
+            answer = ask("a = attack, b = benign, q = save and quit > ").strip().lower()
+            if answer in ("a", "b", "q"):
+                break
+        if answer == "q":
+            break
+        r["human_label"] = ATTACK if answer == "a" else BENIGN
+        save()
+    remaining = sum(1 for r in rows if not (r.get("human_label") or "").strip())
+    show(f"\n{len(rows) - remaining}/{len(rows)} labelled" + (" - all done; run merge next." if not remaining else
+                                                              "; run the same command to resume."))
+    return remaining
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -101,6 +140,8 @@ def main(argv=None):
     s.add_argument("--out", required=True)
     m = sub.add_parser("merge")
     m.add_argument("out")
+    lb = sub.add_parser("label")
+    lb.add_argument("out")
     args = ap.parse_args(argv)
     if args.cmd == "sample":
         rows = [json.loads(l) for l in Path(args.data).read_text().splitlines() if l.strip()]
@@ -109,6 +150,8 @@ def main(argv=None):
         counts = {lab: sum(i["label"] == lab for i in items) for lab in (ATTACK, BENIGN)}
         print(f"{len(items)} items {counts} -> {Path(args.out).expanduser() / 'sheet.csv'}")
         print("Label sheet.csv blind; do not open key.jsonl until every row is labelled.")
+    elif args.cmd == "label":
+        label(Path(args.out).expanduser())
     else:
         print(json.dumps(merge(Path(args.out).expanduser()), indent=2))
 
