@@ -88,6 +88,8 @@ services:
     environment:
       PYTHONPATH: "/app"
       VERITYFLUX_PORT: "8003"
+      # Admin API key. Interpolated from the shell or the project .env; CI sets a placeholder.
+      VERITYFLUX_API_KEY: "${VERITYFLUX_API_KEY:-}"
       VERITYFLUX_DB_DSN: "postgresql://arto:arto_dev@postgres:5432/arto"
       MLRT_INTEGRATION_ENABLED: "true"
       MLRT_VESTIGIA_INGEST_URL: "http://vestigia-api:8002/events"

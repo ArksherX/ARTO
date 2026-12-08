@@ -77,6 +77,8 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Start suite (API-only)
+        env:
+          VERITYFLUX_API_KEY: "ci-verityflux-key"
         run: |
           docker compose -f docker-compose.suite.yml up -d
 
@@ -109,12 +111,18 @@ jobs:
           TESSERA_SECRET_KEY: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           VERITYFLUX_API_KEY: "ci-verityflux-key"
           VESTIGIA_API_KEY: "dev-vestigia-key"
+          # CI-only placeholders: strict preflight requires these to be set and not left at demo defaults.
+          TESSERA_ADMIN_KEY: "ci-tessera-admin-key"
+          VERITYFLUX_MCP_TOOL_SECRET: "ci-verityflux-mcp-tool-secret"
+          VERITYFLUX_MANIFEST_KEY: "ci-verityflux-manifest-key"
+          VERITYFLUX_ALLOWED_ORIGINS: "http://localhost:3000"
         run: |
           python preflight_check.py
 
       - name: Run suite release gate
         env:
           VERITYFLUX_API_KEY: "ci-verityflux-key"
+          VERITYFLUX_ADMIN_API_KEY: "ci-verityflux-key"
           VESTIGIA_API_KEY: "dev-vestigia-key"
           TESSERA_URL: http://localhost:8001
           VESTIGIA_URL: http://localhost:8002
@@ -141,7 +149,7 @@ jobs:
       - name: Failure mode check (Vestigia down)
         run: |
           docker compose -f docker-compose.suite.yml stop vestigia-api
-          EXPECT_DOWN=vestigia python ops/failure_mode_e2e.py
+          EXPECT_DOWN=vestigia python ops/failure_mode_check.py
           docker compose -f docker-compose.suite.yml start vestigia-api
 
       - name: Shutdown
