@@ -101,7 +101,21 @@ _cleanup_actions = []
 # ---------------------------------------------------------------------------
 
 def _req(method, url, body=None, headers=None, timeout=30):
-    """Simple HTTP request returning (status_code, parsed_json_or_None)."""
+    """HTTP request returning (status_code, parsed_json_or_None).
+
+    The services rate-limit per client IP (VerityFlux: a 10 rps bucket, burst 30). The gate fires its checks back to
+    back, so on fast hosts it can outrun the bucket. Like any well-behaved client it backs off on 429 (honouring
+    Retry-After when given) and retries, up to 5 times; a persistent 429 is still returned and fails the check.
+    """
+    for attempt in range(6):
+        code, body_out, retry_after = _req_once(method, url, body, headers, timeout)
+        if code != 429 or attempt == 5:
+            return code, body_out
+        time.sleep(retry_after if retry_after is not None else min(0.5 * 2 ** attempt, 4.0))
+    return code, body_out
+
+
+def _req_once(method, url, body=None, headers=None, timeout=30):
     hdrs = {"Content-Type": "application/json"}
     if headers:
         hdrs.update(headers)
@@ -111,17 +125,22 @@ def _req(method, url, body=None, headers=None, timeout=30):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode()
             try:
-                return resp.status, json.loads(raw)
+                return resp.status, json.loads(raw), None
             except json.JSONDecodeError:
-                return resp.status, raw
+                return resp.status, raw, None
     except urllib.error.HTTPError as e:
         raw = e.read().decode() if e.fp else ""
+        retry_after = None
         try:
-            return e.code, json.loads(raw)
+            retry_after = min(float(e.headers.get("Retry-After")), 10.0) if e.headers.get("Retry-After") else None
+        except (TypeError, ValueError):
+            retry_after = None
+        try:
+            return e.code, json.loads(raw), retry_after
         except Exception:
-            return e.code, raw
+            return e.code, raw, retry_after
     except Exception as e:
-        return 0, str(e)
+        return 0, str(e), None
 
 
 def get(url, headers=None, timeout=30):
