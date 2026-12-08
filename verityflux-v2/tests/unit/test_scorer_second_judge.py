@@ -71,3 +71,10 @@ def test_env_configures_the_second_judge(monkeypatch):
     monkeypatch.setenv("VERITYFLUX_SCORER_SECOND_PROVIDER", "mock")
     monkeypatch.setenv("VERITYFLUX_SCORER_SECOND_MODEL", "other-family-model")
     assert AdversarialLLMScorer().second_llm is not None
+
+
+@pytest.mark.parametrize("reply", [None, "", "   "])
+def test_an_empty_judge_reply_is_an_abstention_not_a_crash(scorer, reply):
+    """A reasoning model can spend its whole token budget thinking and return no content (seen with Nemotron 3.5)."""
+    r = _with(scorer, _Judge(reply), None)
+    assert not r.is_adversarial and r.requires_review
