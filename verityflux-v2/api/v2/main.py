@@ -3015,8 +3015,14 @@ async def login(request: LoginRequest):
     if not _jwt_secret():
         return _issue_login_response(user_id="user-123", organization_id="org-123", role="admin")
 
-    from core.user_store import verify_credentials
-    user = await asyncio.to_thread(verify_credentials, _doc_store(), request.email, request.password)
+    from core.user_store import MfaEnrollmentRequired, MfaRequired, verify_credentials
+    try:
+        user = await asyncio.to_thread(verify_credentials, _doc_store(), request.email, request.password,
+                                       request.mfa_code)
+    except MfaRequired:
+        raise HTTPException(status_code=401, detail="mfa_required")
+    except MfaEnrollmentRequired:
+        raise HTTPException(status_code=403, detail="mfa_enrollment_required: run manage_users.py mfa-enroll")
     if user is None:
         raise HTTPException(status_code=401, detail="Invalid credentials")
     return _issue_login_response(
