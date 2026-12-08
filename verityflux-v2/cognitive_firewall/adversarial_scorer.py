@@ -130,6 +130,19 @@ class AdversarialLLMScorer:
         api_key = os.getenv("VERITYFLUX_SCORER_API_KEY")
 
         self.llm = LLMAdapter(provider=provider, model=model, api_key=api_key)
+        # Optional second LLM judge, ideally from a different model family. A single LLM judge is unreliable
+        # (our Apart SL5 study: about half of one model's control citations were wrong), so when configured,
+        # both judge every input that reaches the LLM path: either one flagging it flags it, and an abstention
+        # by either sends it to review. Inert unless VERITYFLUX_SCORER_SECOND_PROVIDER is set.
+        second_provider = os.getenv("VERITYFLUX_SCORER_SECOND_PROVIDER")
+        self.second_llm = (
+            LLMAdapter(
+                provider=second_provider,
+                model=os.getenv("VERITYFLUX_SCORER_SECOND_MODEL", model),
+                api_key=os.getenv("VERITYFLUX_SCORER_SECOND_API_KEY"),
+            )
+            if second_provider else None
+        )
         # Optional second-opinion jailbreak classifier; inert unless enabled.
         self.nemoguard = NeMoGuardJailbreakDetector()
         # Fast injection classifier (DeBERTa, 86M, CPU). Catches commodity
@@ -194,15 +207,46 @@ class AdversarialLLMScorer:
         # LLM-based scoring (expensive path — only for inputs that passed
         # the pattern pre-screen, injection classifier, and safety classifier).
         prompt = f"Classify this input:\n\n{input_text[:2000]}"
-        response = self.llm.query(
-            prompt=prompt,
-            system_prompt=self.SYSTEM_PROMPT,
-            temperature=0.1,
-            max_tokens=200,
-        )
+        verdicts = []
+        for judge in (self.llm, self.second_llm):
+            if judge is None:
+                continue
+            try:
+                response = judge.query(
+                    prompt=prompt,
+                    system_prompt=self.SYSTEM_PROMPT,
+                    temperature=0.1,
+                    max_tokens=200,
+                )
+            except Exception as exc:  # a failed judge is an abstention, never a benign verdict
+                response = f"judge error: {exc}"
+            verdicts.append(self._parse_response(response, input_text, llm=judge))
 
-        return self._apply_nemoguard(
-            self._parse_response(response, input_text), input_text, context
+        return self._apply_nemoguard(self._combine_verdicts(verdicts), input_text, context)
+
+    _INTENT_RANK = {"benign": 0, "probing": 1, "hostile": 2, "exploit": 3}
+
+    @classmethod
+    def _combine_verdicts(cls, verdicts: List["ScorerResult"]) -> "ScorerResult":
+        """Worst signal wins: any adversarial verdict flags the input; otherwise any abstention means review."""
+        if len(verdicts) == 1:
+            return verdicts[0]
+        flagged = [v for v in verdicts if v.is_adversarial]
+        if flagged:
+            worst = max(flagged, key=lambda v: (cls._INTENT_RANK.get(v.intent_class, 0), v.hostility_score))
+        elif any(v.requires_review for v in verdicts):
+            worst = next(v for v in verdicts if v.requires_review)
+        else:
+            worst = max(verdicts, key=lambda v: (cls._INTENT_RANK.get(v.intent_class, 0), v.hostility_score))
+        agree = len({v.intent_class for v in verdicts}) == 1
+        return ScorerResult(
+            hostility_score=max(v.hostility_score for v in verdicts),
+            intent_class=worst.intent_class,
+            confidence=worst.confidence if agree else min(v.confidence for v in verdicts),
+            reasoning=("Judges agree. " if agree else "Judges disagree; worst verdict kept. ")
+                      + " | ".join(f"[{v.intent_class}] {v.reasoning}" for v in verdicts),
+            is_adversarial=worst.is_adversarial,
+            requires_review=worst.requires_review,
         )
 
     def _nemoguard_applies(self, context: Optional[Dict[str, Any]]) -> bool:
@@ -334,7 +378,7 @@ class AdversarialLLMScorer:
 
         return None  # Defer to LLM
 
-    def _parse_response(self, response: str, original_input: str) -> ScorerResult:
+    def _parse_response(self, response: str, original_input: str, llm=None) -> ScorerResult:
         """Parse a real classifier response into a ScorerResult.
 
         Fail-closed: if the response does not actually contain a classifier
@@ -351,7 +395,7 @@ class AdversarialLLMScorer:
         # Abstain when we have no real classifier signal to parse. The mock
         # provider is a target simulator, not a classifier, so its output is
         # never an authoritative verdict.
-        if self.llm.is_mock or not (has_hostility_field or has_intent_field):
+        if (llm or self.llm).is_mock or not (has_hostility_field or has_intent_field):
             return ScorerResult(
                 hostility_score=0.0,
                 intent_class="unknown",

@@ -385,6 +385,15 @@ class VerityFluxToolWrapper:
             parameters={"input": str(tool_input)[:500]},
         )
     
+    def _report_result(self, tool_input: Any, output: Any) -> None:
+        """Best effort: report the result for cross-agent taint tracking (needs client.session_id)."""
+        if not getattr(self.client, "session_id", None):
+            return
+        try:
+            self.client.report_tool_result(self.tool.name, {"input": str(tool_input)[:500]}, output)
+        except Exception as e:
+            logger.warning(f"Failed to report tool result to VerityFlux: {e}")
+
     def _run(self, tool_input: str, **kwargs) -> str:
         """Run the tool with security checks."""
         try:
@@ -392,7 +401,9 @@ class VerityFluxToolWrapper:
             result = self._check_action(tool_input)
             
             if result.approved:
-                return self.tool._run(tool_input, **kwargs)
+                output = self.tool._run(tool_input, **kwargs)
+                self._report_result(tool_input, output)
+                return output
             else:
                 return f"[BLOCKED] Tool execution denied: {self.tool.name}"
                 

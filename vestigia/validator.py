@@ -138,9 +138,17 @@ class VestigiaValidator:
         ledger_path: str,
         secret_salt: Optional[str] = None,
         witness_path: Optional[str] = None,
-        anchor_repo: Optional[str] = None
+        anchor_repo: Optional[str] = None,
+        public_key_path: Optional[str] = None,
+        checkpoints_path: Optional[str] = None,
     ):
         self.ledger_path = Path(ledger_path)
+        # Signed checkpoints are verified with the public key only (no shared secret). Checkpoints come from
+        # an export's "checkpoints" field, or <ledger>.checkpoints.jsonl next to a raw ledger.
+        self.public_key_path = Path(public_key_path) if public_key_path else None
+        self.checkpoints_path = (Path(checkpoints_path) if checkpoints_path
+                                 else self.ledger_path.with_name(self.ledger_path.stem + ".checkpoints.jsonl"))
+        self._export_checkpoints: Optional[List[Dict]] = None
         self.secret_salt = secret_salt or os.getenv('VESTIGIA_SECRET_SALT', 'default_salt_change_me')
         self.witness_path = Path(witness_path) if witness_path else Path('data/witness.hash')
         self.anchor_repo = Path(anchor_repo) if anchor_repo else Path('vestigia_anchors')
@@ -185,6 +193,9 @@ class VestigiaValidator:
         
         if self.anchor_repo.exists():
             self._validate_git_anchors(ledger_data, report)
+
+        if self.public_key_path is not None:
+            self._validate_signed_checkpoints(ledger_data, report)
         
         # Generate statistics
         report.statistics = self._generate_statistics(ledger_data)
@@ -192,13 +203,22 @@ class VestigiaValidator:
         return report
     
     def _load_ledger(self) -> List[Dict]:
-        """Load ledger data"""
+        """Load ledger data: a raw ledger (a list of entries) or a compliance export
+        ({"ledger": [...], ...} from export_compliance_report). Accepting exports lets an
+        auditor recompute the chain from the evidence itself instead of trusting a status
+        field. Any claim the export carries is ignored; only the entries are checked."""
         try:
             with open(self.ledger_path, 'r') as f:
                 data = json.load(f)
-                return data if isinstance(data, list) else []
         except (FileNotFoundError, json.JSONDecodeError):
             return []
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict) and isinstance(data.get('ledger'), list):
+            if isinstance(data.get('checkpoints'), list):
+                self._export_checkpoints = data['checkpoints']
+            return data['ledger']
+        return []
     
     def _validate_hash_chain(self, ledger: List[Dict], report: ValidationReport):
         """
@@ -287,6 +307,28 @@ class VestigiaValidator:
                     entry_index=i
                 )
     
+    def _validate_signed_checkpoints(self, ledger: List[Dict], report: ValidationReport):
+        """Verify Ed25519 checkpoints with the public key: catches a rewritten history even when the writer
+        could recompute the hash chain."""
+        from core.signer import load_checkpoints, verify_checkpoints
+        try:
+            public_pem = self.public_key_path.read_bytes()
+        except OSError as e:
+            report.add_issue(ValidationStatus.CRITICAL, "PUBLIC_KEY_UNREADABLE", f"Cannot read public key: {e}")
+            return
+        checkpoints = (self._export_checkpoints if self._export_checkpoints is not None
+                       else load_checkpoints(self.checkpoints_path))
+        try:
+            issues = verify_checkpoints(ledger, checkpoints, public_pem)
+        except ValueError as e:
+            report.add_issue(ValidationStatus.CRITICAL, "PUBLIC_KEY_INVALID", str(e))
+            return
+        for issue in issues:
+            severity = ValidationStatus.CRITICAL if issue["severity"] == "critical" else ValidationStatus.WARNING
+            seq = issue.get("seq")
+            report.add_issue(severity, issue["type"], issue["description"],
+                             entry_index=(seq - 1) if isinstance(seq, int) else None)
+
     def _validate_genesis_block(self, ledger: List[Dict], report: ValidationReport):
         """Validate genesis block"""
         if not ledger:
@@ -613,6 +655,8 @@ def main():
     parser.add_argument('--secret', help='Secret salt')
     parser.add_argument('--witness', help='Path to witness file')
     parser.add_argument('--anchors', help='Path to Git anchor repository')
+    parser.add_argument('--pubkey', help='Ed25519 public key (PEM) to verify signed checkpoints')
+    parser.add_argument('--checkpoints', help='Checkpoints file (default: <ledger>.checkpoints.jsonl)')
     parser.add_argument('--output', help='Save report to file (JSON)')
     parser.add_argument('--verbose', action='store_true', help='Show all issues')
     
@@ -622,7 +666,9 @@ def main():
         ledger_path=args.ledger,
         secret_salt=args.secret,
         witness_path=args.witness,
-        anchor_repo=args.anchors
+        anchor_repo=args.anchors,
+        public_key_path=args.pubkey,
+        checkpoints_path=args.checkpoints,
     )
     
     print(f"\n🔍 Validating: {args.ledger}")

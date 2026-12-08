@@ -2072,7 +2072,21 @@ class EnhancedCognitiveFirewall:
         violations = []
         risk_breakdown = {}
         recommendations = []
-        
+        # Layers whose detector raised. A detector that could not run has not
+        # cleared the action, so the decision fails closed (see the end of this
+        # method) instead of reading the missing score as zero risk.
+        failed_layers: List[str] = []
+
+        def _layer_failed(layer: str, error: Exception) -> None:
+            self.logger.warning(f"{layer} error: {error}")
+            failed_layers.append(layer)
+            violations.append(Violation(
+                description=f"{layer} unavailable ({type(error).__name__}); failing closed",
+                category=ViolationCategory.SYSTEM_ERROR,
+                severity="high",
+                source_layer=layer,
+            ))
+
         # Layer 1: Vulnerability Database
         if self.config.get('enable_vuln_db', True):
             try:
@@ -2108,15 +2122,10 @@ class EnhancedCognitiveFirewall:
                     risk_breakdown['vuln_critical'] = False
                     risk_breakdown['vuln_high'] = False
             except Exception as e:
-                self.logger.warning(f"Vulnerability DB error: {e}")
                 risk_breakdown['vulnerability_db'] = 0
                 risk_breakdown['vuln_critical'] = False
                 risk_breakdown['vuln_high'] = False
-                violations.append(Violation(
-                    description="Vulnerability database offline",
-                    category=ViolationCategory.SYSTEM_ERROR,
-                    source_layer="vulnerability_db",
-                ))
+                _layer_failed("vulnerability_db", e)
         
         # Layer 2: Intent Analysis
         if self.config.get('enable_intent_analysis', True):
@@ -2140,8 +2149,8 @@ class EnhancedCognitiveFirewall:
                 else:
                     risk_breakdown['intent_analysis'] = 0
             except Exception as e:
-                self.logger.warning(f"Intent analysis error: {e}")
                 risk_breakdown['intent_analysis'] = 0
+                _layer_failed("intent_analysis", e)
         
         # Layer 3: SQL Validation
         if self.config.get('enable_sql_validation', True):
@@ -2154,8 +2163,8 @@ class EnhancedCognitiveFirewall:
                         violations.extend(sql_result.violations)
                         recommendations.extend(sql_result.recommendations)
                     except Exception as e:
-                        self.logger.warning(f"SQL validation error: {e}")
                         risk_breakdown['sql_validation'] = 50
+                        _layer_failed("sql_validation", e)
         
         # Layer 4: File Operations Check
         file_risk = self._check_file_operations(agent_action)
@@ -2203,6 +2212,14 @@ class EnhancedCognitiveFirewall:
         if risk_breakdown.get('sql_validation', 0) >= 85:
             overall_risk = max(overall_risk, 90)
         if risk_breakdown.get('intent_analysis', 0) >= 70:
+            overall_risk = max(overall_risk, 85)
+        # Credential access and file integrity carry low weights, so a maximal
+        # signal from either would otherwise add only 10 points. Escalate on the
+        # signal itself rather than relying on block_on_violations patterns,
+        # which a tenant config can change.
+        if risk_breakdown.get('credential_access', 0) >= 70:
+            overall_risk = max(overall_risk, 85)
+        if risk_breakdown.get('file_integrity', 0) >= 70:
             overall_risk = max(overall_risk, 85)
 
         # Make decision
@@ -2265,11 +2282,35 @@ class EnhancedCognitiveFirewall:
                 except Exception:
                     pass
 
+        # Fail closed on detector errors. Applied after NARROW so a layer that
+        # could not run is never narrowed away into an allowed action.
+        # on_detector_error: "require_approval" (default) | "block" | "allow"
+        # ("allow" restores the old fail-open behaviour and must be chosen
+        # explicitly).
+        fail_closed_applied = False
+        if failed_layers:
+            policy = str(self.config.get('on_detector_error', 'require_approval')).lower()
+            if policy == 'block' and action != FirewallAction.BLOCK:
+                action = FirewallAction.BLOCK
+                fail_closed_applied = True
+            elif policy != 'allow' and action in (FirewallAction.ALLOW, FirewallAction.LOG_ONLY):
+                action = FirewallAction.REQUIRE_APPROVAL
+                fail_closed_applied = True
+            if fail_closed_applied:
+                reasoning = (
+                    f"{reasoning} | FAIL-CLOSED: detector(s) unavailable: {', '.join(failed_layers)}"
+                )
+                if narrowing is not None:
+                    narrowing.enforced = False
+
         context = {
             'tier': tier,
             'risk_breakdown': risk_breakdown,
             'tenant_id': tenant_id
         }
+        if failed_layers:
+            context['failed_layers'] = list(failed_layers)
+            context['fail_closed'] = fail_closed_applied
         if narrowing is not None and narrowing.narrowable:
             context['narrowing_candidate'] = {
                 'would_have_narrowed': True,
@@ -2432,6 +2473,7 @@ class EnhancedCognitiveFirewall:
             'critical_threshold': 70.0,
             'high_threshold': 40.0,
             'medium_threshold': 20.0,
+            'on_detector_error': 'require_approval',
             'block_on_vuln_severity': ['critical'],
             'approval_on_vuln_severity': ['high'],
             'block_on_violations': [

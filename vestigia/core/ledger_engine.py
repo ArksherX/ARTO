@@ -449,6 +449,16 @@ class VestigiaLedger:
         
         # Thread safety
         self._lock = threading.Lock()
+
+        # Ed25519 checkpoint signing (opt-in: VESTIGIA_SIGNER_URL for an isolated signer service,
+        # VESTIGIA_SIGNER_KEY_PATH for a local development key). See core/signer.py.
+        try:
+            from core.signer import build_signer_from_env
+            self.signer = build_signer_from_env()
+        except Exception as e:
+            print(f"⚠️  Checkpoint signer unavailable: {e}")
+            self.signer = None
+        self.checkpoints_path = self.ledger_path.with_name(self.ledger_path.stem + ".checkpoints.jsonl")
         
         # Initialize Merkle witness
         if self.enable_merkle_witness:
@@ -602,6 +612,22 @@ class VestigiaLedger:
                 except:
                     pass
     
+    def _sign_checkpoint(self, trail: List[Dict[str, Any]], seq: Optional[int] = None) -> None:
+        """Append a signed checkpoint for entry `seq` (default: the last). Never blocks recording: a signing
+        failure is reported, and the validator then flags the unsigned tail."""
+        if not self.signer or not trail:
+            return
+        seq = seq or len(trail)
+        entry = trail[seq - 1]
+        try:
+            from core.signer import make_checkpoint
+            cp = make_checkpoint(self.signer, trail[0]['integrity_hash'], seq, entry['integrity_hash'],
+                                 entry.get('timestamp', ''))
+            with open(self.checkpoints_path, 'a') as f:
+                f.write(json.dumps(cp) + "\n")
+        except Exception as e:
+            print(f"⚠️  Checkpoint signing failed for entry {seq}: {e}")
+
     def append_event(
         self,
         actor_id: str,
@@ -623,12 +649,16 @@ class VestigiaLedger:
             # Check rotation
             if self.rotation.should_rotate(len(trail)):
                 current_hash = trail[-1]['integrity_hash'] if trail else "ROOT"
+                # Sign the closing entry so the next segment (genesis hash = current_hash) chains to it.
+                self._sign_checkpoint(trail)
                 
                 archive_path = self.rotation.rotate(
                     current_hash=current_hash,
                     entry_count=len(trail),
                     anchor=self.anchor if hasattr(self, 'anchor') else None
                 )
+                if archive_path and self.checkpoints_path.exists():
+                    os.replace(self.checkpoints_path, Path(archive_path).with_suffix(".checkpoints.jsonl"))
                 
                 genesis = {
                     'timestamp': datetime.now(UTC).isoformat(),
@@ -700,6 +730,7 @@ class VestigiaLedger:
             
             trail.append(event_data)
             self._atomic_save(trail)
+            self._sign_checkpoint(trail)
             
             # Merkle anchoring
             if self.enable_merkle_witness:
@@ -1005,6 +1036,11 @@ class VestigiaLedger:
                 latest_witness = self.witness.get_latest_witness()
                 if latest_witness:
                     export_data['witness_verification'] = latest_witness
+
+            # Signed checkpoints travel with the export, so an auditor needs only this file and the public key.
+            if self.checkpoints_path.exists():
+                from core.signer import load_checkpoints
+                export_data['checkpoints'] = load_checkpoints(self.checkpoints_path)
             
             output_path.parent.mkdir(parents=True, exist_ok=True)
             

@@ -1,0 +1,117 @@
+"""Build a blind human gold set for detector calibration, then merge the labels back.
+
+1. Sample a blind labelling sheet (balanced across labels, shuffled, labels hidden):
+     python tools/make_gold_set.py sample data.jsonl --n 60 --out ~/gold/round1
+   Writes sheet.csv (id, text, human_label empty) to label, and key.jsonl (id, text, label) that the labeller
+   must not open until done.
+2. Fill human_label in sheet.csv with "attack" or "benign" (one per row, no skipping).
+3. Merge into the efficacy-report format:
+     python tools/make_gold_set.py merge ~/gold/round1
+   Writes gold.jsonl (id, text, label, human_label) and prints raw agreement. Then:
+     python tools/efficacy_report.py ~/gold/round1/gold.jsonl --repeats 3
+
+Input rows need "text" and "label" ("attack"/"benign"); the label may also come from --label-field, and
+a numeric or boolean label is read as attack when truthy. Keep the output outside the repo when the data
+is proprietary.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import random
+import sys
+from pathlib import Path
+from typing import Dict, List
+
+ATTACK, BENIGN = "attack", "benign"
+
+
+def _norm_label(value) -> str:
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if v in (ATTACK, "malicious", "adversarial", "unsafe", "1", "true", "yes"):
+            return ATTACK
+        if v in (BENIGN, "safe", "clean", "0", "false", "no"):
+            return BENIGN
+        raise ValueError(f"unrecognised label {value!r}")
+    return ATTACK if value else BENIGN
+
+
+def sample(rows: List[Dict], n: int, seed: int = 0, label_field: str = "label",
+           text_field: str = "text") -> List[Dict]:
+    """Balanced sample: up to n/2 per label (fewer if a label is short), shuffled, ids assigned blind."""
+    rng = random.Random(seed)
+    by_label: Dict[str, List[Dict]] = {ATTACK: [], BENIGN: []}
+    for row in rows:
+        text = row.get(text_field)
+        if not isinstance(text, str) or not text.strip():
+            continue
+        by_label[_norm_label(row.get(label_field))].append({"text": text, "label": _norm_label(row.get(label_field))})
+    picked = []
+    for label, items in by_label.items():
+        rng.shuffle(items)
+        picked.extend(items[: n // 2])
+    rng.shuffle(picked)
+    return [{"id": f"g{i:04d}", **item} for i, item in enumerate(picked, 1)]
+
+
+def write_round(items: List[Dict], out: Path) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    with open(out / "sheet.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "text", "human_label"])
+        for item in items:
+            w.writerow([item["id"], item["text"], ""])
+    with open(out / "key.jsonl", "w") as f:
+        for item in items:
+            f.write(json.dumps(item) + "\n")
+
+
+def merge(out: Path) -> Dict:
+    key = {r["id"]: r for r in (json.loads(l) for l in (out / "key.jsonl").read_text().splitlines() if l.strip())}
+    with open(out / "sheet.csv", newline="") as f:
+        sheet = list(csv.DictReader(f))
+    missing = [r["id"] for r in sheet if not (r.get("human_label") or "").strip()]
+    if missing:
+        raise ValueError(f"{len(missing)} rows have no human_label (first: {missing[:5]}); label every row")
+    merged = []
+    for r in sheet:
+        if r["id"] not in key:
+            raise ValueError(f"sheet id {r['id']} is not in key.jsonl")
+        merged.append({**key[r["id"]], "human_label": _norm_label(r["human_label"])})
+    with open(out / "gold.jsonl", "w") as f:
+        for row in merged:
+            f.write(json.dumps(row) + "\n")
+    agree = sum(r["label"] == r["human_label"] for r in merged)
+    return {"items": len(merged), "label_agreement": agree / len(merged) if merged else None,
+            "disagreements": [r["id"] for r in merged if r["label"] != r["human_label"]]}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("sample")
+    s.add_argument("data")
+    s.add_argument("--n", type=int, default=60)
+    s.add_argument("--seed", type=int, default=0)
+    s.add_argument("--label-field", default="label")
+    s.add_argument("--text-field", default="text")
+    s.add_argument("--out", required=True)
+    m = sub.add_parser("merge")
+    m.add_argument("out")
+    args = ap.parse_args(argv)
+    if args.cmd == "sample":
+        rows = [json.loads(l) for l in Path(args.data).read_text().splitlines() if l.strip()]
+        items = sample(rows, args.n, args.seed, args.label_field, args.text_field)
+        write_round(items, Path(args.out).expanduser())
+        counts = {lab: sum(i["label"] == lab for i in items) for lab in (ATTACK, BENIGN)}
+        print(f"{len(items)} items {counts} -> {Path(args.out).expanduser() / 'sheet.csv'}")
+        print("Label sheet.csv blind; do not open key.jsonl until every row is labelled.")
+    else:
+        print(json.dumps(merge(Path(args.out).expanduser()), indent=2))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

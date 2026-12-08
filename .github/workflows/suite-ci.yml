@@ -54,8 +54,7 @@ jobs:
         run: |
           (cd escalation_contract && ../venv/bin/pytest -q tests)
           (cd tessera && ../venv/bin/pytest -q tests)
-          # test_adversarial_scorer_failclosed.py hangs (pre-existing); excluded until fixed.
-          (cd verityflux-v2 && ../venv/bin/pytest -q tests/unit --ignore=tests/unit/test_adversarial_scorer_failclosed.py)
+          (cd verityflux-v2 && ../venv/bin/pytest -q tests/unit)
 
       - name: Check vendored shared packages are current
         run: |
@@ -78,26 +77,30 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Start suite (API-only)
+        env:
+          VERITYFLUX_API_KEY: "ci-verityflux-key"
         run: |
           docker compose -f docker-compose.suite.yml up -d
 
       - name: Wait for services
         run: |
-          for i in {1..60}; do
-            if curl -sf http://localhost:18001/health >/dev/null \
-              && curl -sf http://localhost:18002/health >/dev/null \
-              && curl -sf http://localhost:18003/docs >/dev/null; then
+          # Each API container installs its requirements at startup, so allow up to 10 minutes.
+          for i in {1..300}; do
+            if curl -sf http://localhost:8001/health >/dev/null \
+              && curl -sf http://localhost:8002/health >/dev/null \
+              && curl -sf http://localhost:8003/docs >/dev/null; then
               echo "Services ready"; exit 0; 
             fi
             sleep 2
           done
-          echo "Services not ready"; docker compose -f docker-compose.suite.yml ps; exit 1
+          echo "Services not ready"; docker compose -f docker-compose.suite.yml ps -a
+          docker compose -f docker-compose.suite.yml logs --tail 40 tessera-api vestigia-api verityflux-api; exit 1
 
       - name: Run integration smoke test
         env:
-          TESSERA_API: http://localhost:18001
-          VESTIGIA_API: http://localhost:18002
-          VERITYFLUX_API: http://localhost:18003
+          TESSERA_API: http://localhost:8001
+          VESTIGIA_API: http://localhost:8002
+          VERITYFLUX_API: http://localhost:8003
           VESTIGIA_API_KEY: dev-vestigia-key
         run: |
           python integration_smoke_test.py
@@ -108,16 +111,23 @@ jobs:
           TESSERA_SECRET_KEY: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           VERITYFLUX_API_KEY: "ci-verityflux-key"
           VESTIGIA_API_KEY: "dev-vestigia-key"
+          # CI-only placeholders: strict preflight requires these to be set and not left at demo defaults.
+          TESSERA_ADMIN_KEY: "ci-tessera-admin-key"
+          VERITYFLUX_MCP_TOOL_SECRET: "ci-verityflux-mcp-tool-secret"
+          VERITYFLUX_MANIFEST_KEY: "ci-verityflux-manifest-key"
+          VERITYFLUX_ALLOWED_ORIGINS: "http://localhost:3000"
+          VESTIGIA_SECRET_SALT: "ci-vestigia-secret-salt"
         run: |
           python preflight_check.py
 
       - name: Run suite release gate
         env:
           VERITYFLUX_API_KEY: "ci-verityflux-key"
+          VERITYFLUX_ADMIN_API_KEY: "ci-verityflux-key"
           VESTIGIA_API_KEY: "dev-vestigia-key"
-          TESSERA_URL: http://localhost:18001
-          VESTIGIA_URL: http://localhost:18002
-          VERITYFLUX_URL: http://localhost:18003
+          TESSERA_URL: http://localhost:8001
+          VESTIGIA_URL: http://localhost:8002
+          VERITYFLUX_URL: http://localhost:8003
         run: |
           python test_suite_complete.py
 
@@ -125,9 +135,9 @@ jobs:
         env:
           SAMPLES: "3"
           P95_THRESHOLD_MS: "1500"
-          TESSERA_HEALTH_URL: http://localhost:18001/health
-          VESTIGIA_HEALTH_URL: http://localhost:18002/health
-          VERITYFLUX_HEALTH_URL: http://localhost:18003/health
+          TESSERA_HEALTH_URL: http://localhost:8001/health
+          VESTIGIA_HEALTH_URL: http://localhost:8002/health
+          VERITYFLUX_HEALTH_URL: http://localhost:8003/health
         run: |
           python reliability_check.py
 
@@ -135,12 +145,12 @@ jobs:
         env:
           VESTIGIA_API_KEY: dev-vestigia-key
         run: |
-          curl -sf -H "Authorization: Bearer ${VESTIGIA_API_KEY}" "http://localhost:18002/continuity/check?minutes=60"
+          curl -sf -H "Authorization: Bearer ${VESTIGIA_API_KEY}" "http://localhost:8002/continuity/check?minutes=60"
 
       - name: Failure mode check (Vestigia down)
         run: |
           docker compose -f docker-compose.suite.yml stop vestigia-api
-          EXPECT_DOWN=vestigia python ops/failure_mode_e2e.py
+          EXPECT_DOWN=vestigia python ops/failure_mode_check.py
           docker compose -f docker-compose.suite.yml start vestigia-api
 
       - name: Shutdown

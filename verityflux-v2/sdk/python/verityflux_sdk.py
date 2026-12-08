@@ -143,6 +143,7 @@ class VerityFluxClient:
         agent_name: str = None,
         timeout: float = 30.0,
         auto_register: bool = True,
+        session_id: str = None,
     ):
         """
         Initialize the VerityFlux client.
@@ -159,6 +160,8 @@ class VerityFluxClient:
         self.api_key = api_key
         self.agent_id = agent_id
         self.agent_name = agent_name or "sdk-agent"
+        # Shared by every agent of one workflow, so cross-agent taint tracking sees the whole flow.
+        self.session_id = session_id
         self.timeout = timeout
         
         if HAS_HTTPX:
@@ -309,74 +312,107 @@ class VerityFluxClient:
         context: Dict[str, Any] = None,
     ) -> ActionCheckResult:
         """
-        Check if an action is allowed.
-        
+        Check if an action is allowed, using the firewall verdict endpoint.
+
         Args:
             tool_name: Name of the tool being used
             action: Action being performed
             parameters: Tool parameters
-            context: Additional context
-        
+            context: Additional context (reasoning, original_goal, session_id, user_input)
+
         Returns:
-            ActionCheckResult with decision and risk assessment
-        
+            ActionCheckResult for an allowed action
+
         Raises:
-            ApprovalRequired: If action needs human approval
-            ActionDenied: If action is denied
+            ApprovalRequired: The verdict escalated and a human must approve
+            ActionDenied: The verdict blocked the action, or approval was denied
+            VerityFluxError: The verdict was missing or unrecognised; fails closed
+
+        Network and HTTP errors propagate, so a wrapped tool never runs without a verdict.
+        (This previously posted to /api/v1/soc/events, which never raises an alert, so every
+        action was approved without evaluation.)
         """
         if not self.agent_id:
             raise VerityFluxError("Agent not registered")
-        
-        # Submit event
-        event_data = {
+        context = dict(context or {})
+        if self.session_id and not context.get("session_id"):
+            context["session_id"] = self.session_id
+        request = {
             "agent_id": self.agent_id,
-            "agent_name": self.agent_name,
-            "event_type": "tool_call",
             "tool_name": tool_name,
-            "action": action,
-            "parameters": parameters or {},
-            "decision": "pending",
-            "risk_score": 0,
-            "metadata": context or {},
+            "arguments": dict(parameters or {}),
         }
-        
-        event_result = self._request("POST", "/api/v1/soc/events", json_data=event_data)
-        
-        # Check if alert was created (high risk)
-        if event_result.get("alert_id"):
-            # Create approval request
-            approval_data = {
+        for key in ("session_id", "reasoning", "original_goal", "user_input"):
+            if context.get(key) is not None:
+                request[key] = context[key] if key != "reasoning" else str(context[key])
+
+        verdict = self._request("POST", "/api/v2/evaluate", json_data=request)
+        decision = str((verdict or {}).get("action", "")).lower()
+        try:
+            risk_score = float((verdict or {}).get("risk_score", 0.0))
+        except (TypeError, ValueError):
+            risk_score = 100.0
+        risk_level = (
+            "critical" if risk_score >= 70 else "high" if risk_score >= 40
+            else "medium" if risk_score >= 20 else "low"
+        )
+        modules = (verdict or {}).get("modules_run", [])
+
+        if decision == "allow":
+            return ActionCheckResult(
+                decision=ActionDecision.ALLOW, approved=True,
+                risk_score=risk_score, risk_level=risk_level,
+            )
+        if decision == "block":
+            raise ActionDenied(reason=f"Blocked by policy (risk {risk_score:.0f})", violations=list(modules))
+        if decision == "escalate":
+            approval = self._request("POST", "/api/v1/approvals", json_data={
                 "agent_id": self.agent_id,
                 "agent_name": self.agent_name,
                 "tool_name": tool_name,
                 "action": action,
                 "parameters": parameters or {},
-                "risk_score": event_result.get("risk_score", 50),
+                "risk_score": risk_score,
                 "risk_factors": [],
-                "violations": [],
-                "reasoning": [f"Action triggered security alert"],
-            }
-            
-            approval = self._request("POST", "/api/v1/approvals", json_data=approval_data)
-            
-            if approval["status"] == "pending":
-                raise ApprovalRequired(
-                    approval_id=approval["id"],
-                    message=f"Action requires approval: {tool_name}.{action}"
+                "violations": list(modules),
+                "reasoning": ["Firewall verdict escalated for human review"],
+            })
+            status = str((approval or {}).get("status", "")).lower()
+            if status == "approved":
+                return ActionCheckResult(
+                    decision=ActionDecision.ALLOW, approved=True, approval_id=approval.get("id"),
+                    risk_score=risk_score, risk_level=risk_level,
                 )
-            elif approval["status"] == "auto_denied":
-                raise ActionDenied(
-                    reason="Action denied by policy",
-                    violations=approval.get("violations", [])
-                )
-        
-        return ActionCheckResult(
-            decision=ActionDecision.ALLOW,
-            approved=True,
-            risk_score=event_result.get("risk_score", 0),
-            risk_level="low",
-        )
-    
+            if status in ("auto_denied", "denied", "rejected"):
+                raise ActionDenied(reason="Action denied by policy", violations=approval.get("violations", []))
+            raise ApprovalRequired(
+                approval_id=(approval or {}).get("id", ""),
+                message=f"Action requires approval: {tool_name}.{action}",
+            )
+        raise VerityFluxError(f"Unrecognised firewall verdict {decision!r}; failing closed")
+
+    def report_tool_result(
+        self,
+        tool_name: str,
+        parameters: Dict[str, Any] = None,
+        result: Any = None,
+        session_id: str = None,
+    ) -> Dict:
+        """
+        Report a tool's result after it ran. Feeds cross-agent taint tracking: secret data a tool returned is
+        remembered (as fingerprints) for the session, and a later egress call carrying it is blocked.
+        """
+        session = session_id or self.session_id
+        if not session:
+            raise VerityFluxError("report_tool_result needs a session_id (client or call)")
+        return self._request("POST", "/api/v2/observe", json_data={
+            "agent_id": self.agent_id,
+            "session_id": session,
+            "tool_name": tool_name,
+            "arguments": dict(parameters or {}),
+            "result": result,
+        })
+
     def request_approval(
         self,
         tool_name: str,

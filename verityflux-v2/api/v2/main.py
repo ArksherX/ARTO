@@ -713,6 +713,7 @@ _GLOBAL_DOC_PATHS = {
     "soc_agents.json": _agent_store_path,
     "policy.json": _policy_path,
     "users.json": _user_store_path,
+    "soc_state.json": lambda: FSPath(os.getenv("VERITYFLUX_SOC_STATE_PATH") or BASE_DIR / "data" / "soc_state.json"),
 }
 
 
@@ -1331,15 +1332,21 @@ def _identity_confidence_score(
         if not bool(record.get("has_rbac", False)):
             score -= 0.1
     if identity_result is not None:
-        if not bool(identity_result.get("valid", True)):
+        # A result without an explicit validity flag has not shown it is valid.
+        valid = bool(identity_result.get("valid", False))
+        if not valid:
             score -= 0.45
-        if not bool(identity_result.get("has_sender_binding", identity_result.get("valid", True))):
+        elif identity_result.get("verified") is False:
+            # No identity token was presented: not proven invalid, but not proven either.
+            score -= 0.3
+        if not bool(identity_result.get("has_sender_binding", valid)):
             score -= 0.1
     if drift_score is not None:
         try:
             score -= min(0.35, max(0.0, float(drift_score)) / 100.0)
-        except Exception:
-            pass
+        except (TypeError, ValueError):
+            # An unreadable drift signal is not evidence of low drift: apply the full penalty.
+            score -= 0.35
     if contamination_detected:
         score -= 0.15
     return round(max(0.0, min(1.0, score)), 3)
@@ -3649,25 +3656,127 @@ async def get_skill_gap_matrix(
 # Events
 # -----------------------------------------------------------------------------
 
+# The SOC engine (core/soc/soc_command_center.py) correlates events into alerts and opens incidents
+# with SLAs and timelines. Its item lookups are not tenant-scoped, so every endpoint below checks the
+# caller's organization and answers 404 for another tenant's alert or incident.
+_SOC_CENTER = None
+
+
+def _soc():
+    global _SOC_CENTER
+    if _SOC_CENTER is None:
+        from core.soc.soc_command_center import SOCCommandCenter
+        center = SOCCommandCenter()
+        # Alerts, incidents and recent events survive a restart (files, or Postgres with VERITYFLUX_DB_DSN).
+        try:
+            center.restore(_doc_store().read(None, "soc_state.json"))
+        except Exception as exc:
+            logger.warning(f"SOC state could not be restored; starting empty: {exc}")
+        _SOC_CENTER = center
+    return _SOC_CENTER
+
+
+def _soc_save() -> None:
+    """Persist SOC state after a change. Multiple API replicas: last writer wins (no cross-replica merge)."""
+    if _SOC_CENTER is None:
+        return
+    try:
+        _doc_store().write(None, "soc_state.json", _SOC_CENTER.snapshot())
+    except Exception as exc:
+        logger.error(f"SOC state could not be saved: {exc}")
+
+
+@app.middleware("http")
+async def _persist_soc_changes(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if (request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status_code < 400
+            and path.startswith("/api/v1/soc/") and not path.startswith("/api/v1/soc/agents")):
+        _soc_save()
+    return response
+
+
+def _soc_enum(enum_cls, value, default=None, field_name="value"):
+    if value is None:
+        return default
+    try:
+        return enum_cls(str(value).lower())
+    except ValueError:
+        allowed = ", ".join(e.value for e in enum_cls)
+        raise HTTPException(status_code=422, detail=f"Invalid {field_name} '{value}'. Allowed: {allowed}")
+
+
+def _soc_alert_for(alert_id: str, user: Dict):
+    alert = _soc().get_alert(alert_id)
+    if not alert or alert.organization_id != user.get("organization_id"):
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return alert
+
+
+def _soc_incident_for(incident_id: str, user: Dict):
+    incident = _soc().incident_manager.get_incident(incident_id)
+    if not incident or incident.organization_id != user.get("organization_id"):
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return incident
+
+
+def _alert_response(alert) -> "AlertResponse":
+    return AlertResponse(
+        id=alert.id, title=alert.title, description=alert.description, severity=alert.severity.value,
+        status=alert.status.value, agent_id=alert.agent_id, event_count=alert.event_count,
+        first_seen=alert.first_seen, last_seen=alert.last_seen, incident_id=alert.incident_id or None,
+    )
+
+
+def _incident_response(incident) -> "IncidentResponse":
+    incident.check_sla_breach()
+    return IncidentResponse(
+        id=incident.id, number=incident.number, title=incident.title, description=incident.description,
+        incident_type=incident.incident_type.value, priority=incident.priority.value,
+        status=incident.status.value, created_at=incident.created_at,
+        acknowledged_at=incident.acknowledged_at, resolved_at=incident.resolved_at,
+        assigned_to=incident.assigned_to or None,
+        sla_response_breached=incident.sla_response_breached,
+        sla_resolution_breached=incident.sla_resolution_breached,
+        affected_agents=list(incident.affected_agents), impact_score=incident.impact_score,
+    )
+
+
+def _user_label(user: Dict) -> str:
+    return str(user.get("user_id") or user.get("email") or "unknown")
+
+
 @app.post("/api/v1/soc/events", tags=["SOC"])
 async def ingest_security_event(
     event: SecurityEventRequest,
     user: Dict = Depends(get_current_user)
 ):
     """
-    Ingest a security event from an agent
+    Ingest a security event from an agent. Events are correlated into alerts; high or critical
+    alerts (or 5+ correlated events) open an incident.
     """
-    # security_event = SecurityEvent(
-    #     organization_id=user["organization_id"],
-    #     agent_id=event.agent_id,
-    #     ...
-    # )
-    # alert = await soc_service.process_event(security_event)
-    
+    from core.soc.soc_command_center import EventSeverity, SecurityEvent
+    soc_event = SecurityEvent(
+        organization_id=user.get("organization_id", ""),
+        agent_id=event.agent_id,
+        agent_name=event.agent_name,
+        event_type=event.event_type,
+        severity=_soc_enum(EventSeverity, event.severity, EventSeverity.MEDIUM, "severity"),
+        tool_name=event.tool_name or "",
+        action_parameters=dict(event.action_parameters or {}),
+        decision=event.decision,
+        risk_score=float(event.risk_score),
+        violations=list(event.violations or []),
+        session_id=event.session_id or "",
+        user_id=event.user_id or "",
+    )
+    alert = await _soc().process_event(soc_event)
     return {
-        "event_id": str(__import__("uuid").uuid4()),
+        "event_id": soc_event.id,
         "processed": True,
-        "alert_created": False,
+        "alert_created": alert is not None,
+        "alert_id": alert.id if alert else None,
+        "risk_score": soc_event.risk_score,
     }
 
 
@@ -3682,14 +3791,29 @@ async def list_security_events(
     user: Dict = Depends(get_current_user)
 ):
     """
-    List security events
+    List security events for the caller's organization, newest first.
     """
+    org = user.get("organization_id")
+
+    def _naive(ts):
+        return ts.replace(tzinfo=None) if ts is not None and ts.tzinfo else ts
+
+    start, end = _naive(start_time), _naive(end_time)
+    events = [
+        e for e in reversed(_soc()._events)
+        if e.organization_id == org
+        and (severity is None or e.severity.value == str(severity).lower())
+        and (agent_id is None or e.agent_id == agent_id)
+        and (start is None or e.timestamp >= start)
+        and (end is None or e.timestamp <= end)
+    ]
+    page = events[offset:offset + limit]
     return PaginatedResponse(
-        items=[],
-        total=0,
+        items=[e.to_dict() for e in page],
+        total=len(events),
         limit=limit,
         offset=offset,
-        has_more=False,
+        has_more=offset + len(page) < len(events),
     )
 
 
@@ -3706,20 +3830,22 @@ async def list_alerts(
     user: Dict = Depends(get_current_user)
 ):
     """
-    List security alerts
+    List security alerts for the caller's organization.
     """
-    # alerts, total = soc_service.list_alerts(
-    #     organization_id=user["organization_id"],
-    #     status=AlertStatus(status) if status else None,
-    #     ...
-    # )
-    
-    return PaginatedResponse(
-        items=[],
-        total=0,
+    from core.soc.soc_command_center import AlertStatus, EventSeverity
+    alerts, total = _soc().list_alerts(
+        organization_id=user.get("organization_id"),
+        status=_soc_enum(AlertStatus, status, None, "status"),
+        severity=_soc_enum(EventSeverity, severity, None, "severity"),
         limit=limit,
         offset=offset,
-        has_more=False,
+    )
+    return PaginatedResponse(
+        items=[a.to_dict() for a in alerts],
+        total=total,
+        limit=limit,
+        offset=offset,
+        has_more=offset + len(alerts) < total,
     )
 
 
@@ -3731,7 +3857,7 @@ async def get_alert(
     """
     Get alert by ID
     """
-    raise HTTPException(status_code=404, detail="Alert not found")
+    return _alert_response(_soc_alert_for(alert_id, user))
 
 
 @app.post("/api/v1/soc/alerts/{alert_id}/acknowledge", tags=["SOC"])
@@ -3742,8 +3868,9 @@ async def acknowledge_alert(
     """
     Acknowledge an alert
     """
-    # soc_service.acknowledge_alert(alert_id, user["user_id"])
-    return {"message": "Alert acknowledged"}
+    _soc_alert_for(alert_id, user)
+    _soc().acknowledge_alert(alert_id, _user_label(user))
+    return {"message": "Alert acknowledged", "alert_id": alert_id}
 
 
 @app.post("/api/v1/soc/alerts/{alert_id}/escalate", response_model=IncidentResponse, tags=["SOC"])
@@ -3754,8 +3881,17 @@ async def escalate_alert_to_incident(
     """
     Escalate alert to incident
     """
-    # incident = soc_service.escalate_alert_to_incident(alert_id, user["user_id"])
-    raise HTTPException(status_code=404, detail="Alert not found")
+    from core.soc.soc_command_center import AlertStatus
+    alert = _soc_alert_for(alert_id, user)
+    if alert.incident_id:
+        return _incident_response(_soc_incident_for(alert.incident_id, user))
+    incident = _soc().escalate_alert_to_incident(alert_id, _user_label(user))
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    incident.organization_id = incident.organization_id or alert.organization_id
+    alert.incident_id = incident.id
+    alert.status = AlertStatus.ESCALATED
+    return _incident_response(incident)
 
 
 # -----------------------------------------------------------------------------
@@ -3770,34 +3906,20 @@ async def create_incident(
     """
     Create a new incident manually
     """
-    # incident = soc_service.incident_manager.create_incident(
-    #     title=request.title,
-    #     description=request.description,
-    #     incident_type=IncidentType(request.incident_type),
-    #     priority=IncidentPriority(request.priority),
-    #     organization_id=user["organization_id"],
-    #     created_by=user["user_id"],
-    #     affected_agents=request.affected_agents,
-    #     related_alerts=request.related_alerts,
-    # )
-    
-    return IncidentResponse(
-        id=str(__import__("uuid").uuid4()),
-        number="INC-2026-00001",
+    from core.soc.soc_command_center import IncidentPriority, IncidentType
+    for alert_id in request.related_alerts:
+        _soc_alert_for(alert_id, user)  # linked alerts must belong to the caller's organization
+    incident = _soc().incident_manager.create_incident(
         title=request.title,
         description=request.description,
-        incident_type=request.incident_type,
-        priority=request.priority,
-        status="open",
-        created_at=datetime.now(UTC),
-        acknowledged_at=None,
-        resolved_at=None,
-        assigned_to=None,
-        sla_response_breached=False,
-        sla_resolution_breached=False,
+        incident_type=_soc_enum(IncidentType, request.incident_type, IncidentType.OTHER, "incident_type"),
+        priority=_soc_enum(IncidentPriority, request.priority, IncidentPriority.P3_MEDIUM, "priority"),
+        organization_id=user.get("organization_id", ""),
+        created_by=_user_label(user),
         affected_agents=request.affected_agents,
-        impact_score=0,
+        related_alerts=request.related_alerts,
     )
+    return _incident_response(incident)
 
 
 @app.get("/api/v1/soc/incidents", response_model=PaginatedResponse, tags=["SOC"])
@@ -3810,14 +3932,23 @@ async def list_incidents(
     user: Dict = Depends(get_current_user)
 ):
     """
-    List incidents
+    List incidents for the caller's organization.
     """
-    return PaginatedResponse(
-        items=[],
-        total=0,
+    from core.soc.soc_command_center import IncidentPriority, IncidentStatus
+    incidents, total = _soc().incident_manager.list_incidents(
+        organization_id=user.get("organization_id"),
+        status=_soc_enum(IncidentStatus, status, None, "status"),
+        priority=_soc_enum(IncidentPriority, priority, None, "priority"),
+        assigned_to=assigned_to,
         limit=limit,
         offset=offset,
-        has_more=False,
+    )
+    return PaginatedResponse(
+        items=[i.to_dict() for i in incidents],
+        total=total,
+        limit=limit,
+        offset=offset,
+        has_more=offset + len(incidents) < total,
     )
 
 
@@ -3829,7 +3960,7 @@ async def get_incident(
     """
     Get incident by ID
     """
-    raise HTTPException(status_code=404, detail="Incident not found")
+    return _incident_response(_soc_incident_for(incident_id, user))
 
 
 @app.patch("/api/v1/soc/incidents/{incident_id}", response_model=IncidentResponse, tags=["SOC"])
@@ -3839,9 +3970,23 @@ async def update_incident(
     user: Dict = Depends(get_current_user)
 ):
     """
-    Update incident (status, assignment, etc.)
+    Update incident (status, assignment, comment, root cause, resolution summary)
     """
-    raise HTTPException(status_code=404, detail="Incident not found")
+    from core.soc.soc_command_center import IncidentStatus
+    incident = _soc_incident_for(incident_id, user)
+    manager, who = _soc().incident_manager, _user_label(user)
+    if request.assigned_to:
+        manager.assign_incident(incident_id, request.assigned_to, who)
+    if request.status:
+        manager.update_status(incident_id, _soc_enum(IncidentStatus, request.status, None, "status"), who,
+                              request.comment or "")
+    elif request.comment:
+        incident.add_comment(request.comment, who)
+    if request.root_cause is not None:
+        incident.root_cause = request.root_cause
+    if request.resolution_summary is not None:
+        incident.resolution_summary = request.resolution_summary
+    return _incident_response(incident)
 
 
 @app.post("/api/v1/soc/incidents/{incident_id}/acknowledge", tags=["SOC"])
@@ -3852,8 +3997,9 @@ async def acknowledge_incident(
     """
     Acknowledge an incident
     """
-    # soc_service.incident_manager.acknowledge_incident(incident_id, user["user_id"])
-    return {"message": "Incident acknowledged"}
+    _soc_incident_for(incident_id, user)
+    _soc().incident_manager.acknowledge_incident(incident_id, _user_label(user))
+    return {"message": "Incident acknowledged", "incident_id": incident_id}
 
 
 @app.post("/api/v1/soc/incidents/{incident_id}/assign", tags=["SOC"])
@@ -3865,7 +4011,9 @@ async def assign_incident(
     """
     Assign incident to a user
     """
-    return {"message": f"Incident assigned to {assignee}"}
+    _soc_incident_for(incident_id, user)
+    _soc().incident_manager.assign_incident(incident_id, assignee, _user_label(user))
+    return {"message": f"Incident assigned to {assignee}", "incident_id": incident_id}
 
 
 @app.post("/api/v1/soc/incidents/{incident_id}/resolve", tags=["SOC"])
@@ -3879,7 +4027,11 @@ async def resolve_incident(
     """
     Resolve an incident
     """
-    return {"message": "Incident resolved"}
+    _soc_incident_for(incident_id, user)
+    _soc().incident_manager.resolve_incident(
+        incident_id, root_cause, resolution_summary, remediation_steps, _user_label(user)
+    )
+    return {"message": "Incident resolved", "incident_id": incident_id}
 
 
 @app.post("/api/v1/soc/incidents/{incident_id}/comments", tags=["SOC"])
@@ -3892,7 +4044,9 @@ async def add_incident_comment(
     """
     Add comment to incident
     """
-    return {"message": "Comment added"}
+    incident = _soc_incident_for(incident_id, user)
+    incident.add_comment(content, _user_label(user), is_internal)
+    return {"message": "Comment added", "incident_id": incident_id}
 
 
 @app.get("/api/v1/soc/incidents/{incident_id}/timeline", tags=["SOC"])
@@ -3903,7 +4057,8 @@ async def get_incident_timeline(
     """
     Get incident timeline
     """
-    return {"timeline": []}
+    incident = _soc_incident_for(incident_id, user)
+    return {"timeline": list(incident.timeline), "comments": list(incident.comments)}
 
 
 # -----------------------------------------------------------------------------
@@ -5241,7 +5396,9 @@ class InterceptToolCallRequest(BaseModel):
 @app.post("/api/v2/intercept/tool-call", tags=["Enterprise"])
 async def intercept_tool_call(req: InterceptToolCallRequest, user: Dict = Depends(get_current_user)):
     """Intercept a tool call before execution."""
-    identity_result = {"valid": True, "reason": "not_provided"}
+    # Without a token the call is not rejected (valid=True keeps the protocol analyzer from treating it as a forged
+    # identity), but it is unverified: identity confidence is penalized and the response says so.
+    identity_result = {"valid": True, "verified": False, "has_sender_binding": False, "reason": "not_provided"}
     if req.mcp_tool_token:
         identity_result = _mcp_verify(
             req.mcp_tool_token,
@@ -5421,6 +5578,7 @@ async def intercept_tool_call(req: InterceptToolCallRequest, user: Dict = Depend
         "schema_valid": bool(schema_result.get("valid", True)),
         "schema_errors": schema_result.get("errors", []),
         "identity_valid": identity_result.get("valid", True),
+        "identity_verified": identity_result.get("verified", bool(identity_result.get("valid"))),
         "containment_valid": containment.get("valid", True),
         "protocol_integrity": protocol_result,
     }
@@ -6308,6 +6466,39 @@ class EvaluateActionRequest(BaseModel):
     handoff_metadata: Optional[Dict[str, Any]] = None
 
 
+class ObserveToolResultRequest(BaseModel):
+    """A tool's result, reported by the agent host after the tool ran (feeds cross-agent taint tracking)."""
+    agent_id: str
+    session_id: str
+    tool_name: str
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+    result: Any = None
+
+
+_TAINT_TRACKER = None
+
+
+def _get_taint_tracker():
+    global _TAINT_TRACKER
+    if _TAINT_TRACKER is None:
+        from cognitive_firewall.taint_tracker import SessionTaintTracker
+        _TAINT_TRACKER = SessionTaintTracker()
+    return _TAINT_TRACKER
+
+
+@app.post("/api/v2/observe", tags=["Enterprise"])
+async def observe_tool_result(req: ObserveToolResultRequest, user: Dict = Depends(get_current_user)):
+    """
+    Report a tool's result. Secret-looking data from sensitive reads (and recognised credentials in any result)
+    is remembered as fingerprints for the session, so a later egress call by any agent of the same session that
+    carries it is blocked by /api/v2/evaluate. The secrets themselves are never stored.
+    """
+    added = _get_taint_tracker().observe(
+        user.get("organization_id", ""), req.session_id, req.agent_id, req.tool_name, req.arguments, req.result,
+    )
+    return {"observed": True, "tainted_items_added": added}
+
+
 @app.post("/api/v2/evaluate", tags=["Enterprise"])
 async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_current_user)):
     """
@@ -6441,6 +6632,18 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
         verdict["risk_score"] = max(verdict["risk_score"], tool_result.risk_score)
         if tool_result.action in ("block", "escalate"):
             verdict["action"] = tool_result.action
+
+    # 4b. Cross-agent taint: tainted data (from a sensitive read reported via /api/v2/observe, by any agent of
+    # this session) reaching an egress tool. Catches split-task exfiltration that per-agent checks miss.
+    if req.session_id and req.tool_name:
+        taint_hit = _get_taint_tracker().check_sink(
+            user.get("organization_id", ""), req.session_id, req.agent_id, req.tool_name, req.arguments,
+        )
+        verdict["modules_run"].append("taint_tracker")
+        if taint_hit is not None:
+            verdict["details"]["taint"] = taint_hit.to_dict()
+            verdict["risk_score"] = max(verdict["risk_score"], 95.0)
+            verdict["action"] = "block" if ENFORCEMENT_MODE == "enforce" else "escalate"
 
     # 5. Session drift tracking
     if req.session_id and req.user_input and req.agent_response:

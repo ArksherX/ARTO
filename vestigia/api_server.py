@@ -1288,10 +1288,13 @@ async def health_check():
 )
 async def status_page():
     health = collect_health(LEDGER_PATH, DB_DSN, REDIS_URL)
+    backend = ledger_backend_name()
+    if backend == "postgresql":
+        # The JSON ledger file is not used with PostgreSQL; its absence is expected, not a warning.
+        health["components"] = [c for c in health["components"] if c.get("component") != "ledger"]
     # A reachable database is not the same thing as a ledger that writes to it.
     # Report the backend actually in use so a green check cannot mean a JSON
     # ledger on an ephemeral disk.
-    backend = ledger_backend_name()
     health["components"].append({
         "component": "ledger_backend",
         "status": "ok" if backend == "postgresql" or not DB_DSN else "fail",
@@ -1394,7 +1397,23 @@ async def verify_attestation(body: EvidenceVerifyRequest):
 )
 async def verify_integrity(request: Request):
     """Run a full forensic validation of the ledger and return the report."""
+    global _last_integrity_check_ts, _last_integrity_ok
     ledger = _get_ledger()
+
+    if getattr(ledger, "is_postgres", False):
+        # PostgreSQL backend: there is no ledger file for the file validator; walk the chain in the database.
+        intact, broken_at = ledger.verify_integrity()
+        total = len(ledger._load_ledger())
+        issues = [] if intact else [{
+            "severity": "CRITICAL",
+            "entry_index": broken_at,
+            "type": "CHAIN_BROKEN",
+            "description": f"hash chain breaks at event sequence {broken_at}",
+            "evidence": {},
+        }]
+        _last_integrity_ok = bool(intact)
+        _last_integrity_check_ts = time.monotonic()
+        return IntegrityResponse(is_valid=bool(intact), total_entries=total, issues=issues)
 
     validator = VestigiaValidator(ledger_path=str(ledger.ledger_path))
     report = validator.validate_full()
@@ -1411,7 +1430,6 @@ async def verify_integrity(request: Request):
     ]
 
     # Refresh the cached health signal so /health reflects this result immediately.
-    global _last_integrity_check_ts, _last_integrity_ok
     _last_integrity_ok = bool(report.is_valid)
     _last_integrity_check_ts = time.monotonic()
 

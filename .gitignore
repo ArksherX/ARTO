@@ -137,3 +137,8 @@ vestigia/vestigia_anchors/
 /adaption_invent_prompts.md
 /adaption_invent_manifest.json
 /autoscientist_run.json
+
+# Vestigia checkpoint signing keys (private) - never commit
+*.pem
+!**/tests/fixtures/*.pem
+vestigia/keys/
