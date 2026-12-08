@@ -63,7 +63,11 @@ def check_ledger(path: str) -> Dict[str, Any]:
 
 
 def check_disk(path: str) -> Dict[str, Any]:
+    # The ledger file may not exist yet (fresh deployment, or a PostgreSQL backend that never writes it):
+    # measure the nearest directory that does exist rather than failing the whole status page.
     root = Path(path).resolve()
+    while not root.exists() and root != root.parent:
+        root = root.parent
     usage = shutil.disk_usage(root)
     percent = round((usage.used / usage.total) * 100, 2)
     status = "ok" if percent < 85 else "warning"

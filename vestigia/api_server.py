@@ -1288,10 +1288,13 @@ async def health_check():
 )
 async def status_page():
     health = collect_health(LEDGER_PATH, DB_DSN, REDIS_URL)
+    backend = ledger_backend_name()
+    if backend == "postgresql":
+        # The JSON ledger file is not used with PostgreSQL; its absence is expected, not a warning.
+        health["components"] = [c for c in health["components"] if c.get("component") != "ledger"]
     # A reachable database is not the same thing as a ledger that writes to it.
     # Report the backend actually in use so a green check cannot mean a JSON
     # ledger on an ephemeral disk.
-    backend = ledger_backend_name()
     health["components"].append({
         "component": "ledger_backend",
         "status": "ok" if backend == "postgresql" or not DB_DSN else "fail",
