@@ -1397,7 +1397,23 @@ async def verify_attestation(body: EvidenceVerifyRequest):
 )
 async def verify_integrity(request: Request):
     """Run a full forensic validation of the ledger and return the report."""
+    global _last_integrity_check_ts, _last_integrity_ok
     ledger = _get_ledger()
+
+    if getattr(ledger, "is_postgres", False):
+        # PostgreSQL backend: there is no ledger file for the file validator; walk the chain in the database.
+        intact, broken_at = ledger.verify_integrity()
+        total = len(ledger._load_ledger())
+        issues = [] if intact else [{
+            "severity": "CRITICAL",
+            "entry_index": broken_at,
+            "type": "CHAIN_BROKEN",
+            "description": f"hash chain breaks at event sequence {broken_at}",
+            "evidence": {},
+        }]
+        _last_integrity_ok = bool(intact)
+        _last_integrity_check_ts = time.monotonic()
+        return IntegrityResponse(is_valid=bool(intact), total_entries=total, issues=issues)
 
     validator = VestigiaValidator(ledger_path=str(ledger.ledger_path))
     report = validator.validate_full()
@@ -1414,7 +1430,6 @@ async def verify_integrity(request: Request):
     ]
 
     # Refresh the cached health signal so /health reflects this result immediately.
-    global _last_integrity_check_ts, _last_integrity_ok
     _last_integrity_ok = bool(report.is_valid)
     _last_integrity_check_ts = time.monotonic()
 
