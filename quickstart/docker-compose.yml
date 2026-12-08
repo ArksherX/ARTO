@@ -27,6 +27,7 @@ services:
     image: verityflux-quickstart:local
     environment:
       VERITYFLUX_PORT: "8003"
+      VERITYFLUX_API_KEY: "${VERITYFLUX_API_KEY:?run ./quickstart/quickstart.sh, which sets a key}"
     ports:
       - "8003:8003"
     healthcheck:
@@ -46,6 +47,7 @@ services:
     command: ["bash", "-lc", "pip install --no-cache-dir httpx >/dev/null && python attack_crescendo.py"]
     environment:
       VERITYFLUX_URL: "http://verityflux:8003"
+      VERITYFLUX_API_KEY: "${VERITYFLUX_API_KEY:?run ./quickstart/quickstart.sh, which sets a key}"
     depends_on:
       verityflux:
         condition: service_healthy
