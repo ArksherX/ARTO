@@ -116,6 +116,7 @@ jobs:
           VERITYFLUX_MCP_TOOL_SECRET: "ci-verityflux-mcp-tool-secret"
           VERITYFLUX_MANIFEST_KEY: "ci-verityflux-manifest-key"
           VERITYFLUX_ALLOWED_ORIGINS: "http://localhost:3000"
+          VESTIGIA_SECRET_SALT: "ci-vestigia-secret-salt"
         run: |
           python preflight_check.py
 
