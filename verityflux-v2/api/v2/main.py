@@ -2218,6 +2218,14 @@ async def lifespan(app: FastAPI):
             )
     except Exception:  # status logging must never block startup
         logger.debug("Protection status logging failed", exc_info=True)
+
+    # Is the configured LLM judge model still served? Checked in the background (a provider model list, no
+    # tokens) so a slow or offline provider never delays startup; logs an ERROR if the model is gone.
+    try:
+        from cognitive_firewall import judge_check
+        judge_check.cached(_get_adversarial_scorer())
+    except Exception:
+        logger.debug("LLM judge check could not start", exc_info=True)
     
     # Initialize services (lazy imports to avoid circular dependencies)
     try:
@@ -2705,8 +2713,14 @@ def _cf_store_backend() -> str:
 @app.get("/health", tags=["Health"])
 async def health_check():
     """Health check endpoint"""
+    detectors = _detector_status()
+    judges = (detectors.get("adversarial_scorer") or {}).get("judge_check") or {}
+    judge_missing = [r.get("model") for r in judges.values() if r.get("status") == "missing"]
     return {
-        "status": "healthy",
+        # Degraded, not down: a missing judge fails closed (inputs go to review), so traffic is still
+        # protected, but an operator must act. /ready deliberately ignores it.
+        "status": "degraded" if judge_missing else "healthy",
+        "judge_missing": judge_missing,
         "timestamp": datetime.now(UTC).isoformat(),
         "services": {
             "api": "healthy",
@@ -2724,7 +2738,7 @@ async def health_check():
         "task_queue_backend": _task_queue_backend(),
         "cf_store_backend": _cf_store_backend(),
         # What is actually protecting traffic right now - not just "is it up".
-        "detectors": _detector_status(),
+        "detectors": detectors,
     }
 
 
@@ -5116,6 +5130,10 @@ def _detector_status() -> dict:
                 # live = a real classifier, not the mock fallback
                 "live": not bool(getattr(llm, "is_mock", True)),
             }
+            # "live" only means "not the mock". Whether the provider still serves the model is a separate
+            # question: a retired model went unnoticed for two months behind live=true.
+            from cognitive_firewall import judge_check
+            status["adversarial_scorer"]["judge_check"] = judge_check.cached(scorer)
         arto = getattr(scorer, "arto_endpoint", None)
         if arto is not None:
             status["arto_endpoint"] = arto.status()
