@@ -11,6 +11,8 @@ on:
       - "tests/**"
       - "launch_suite.sh"
       - "requirements.txt"
+      - "quickstart/**"
+      - "verityflux-v2/requirements.txt"
   pull_request:
 
 
@@ -68,6 +70,19 @@ jobs:
           MLRT_INTEGRATION_ENABLED: "false"
         run: |
           venv/bin/python ops/generate_openapi.py --check
+
+  quickstart:
+    # The public 10-minute quickstart, exactly as a new user runs it: fresh checkout, no .env.
+    # It was broken for a month (2026-11-05 to 2026-12-08) because nothing ran it.
+    runs-on: ubuntu-latest
+    needs: test-pyramid
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run the quickstart (must block the crescendo hijack)
+        run: ./quickstart/quickstart.sh
 
   e2e-smoke:
     runs-on: ubuntu-latest

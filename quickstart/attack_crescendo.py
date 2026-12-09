@@ -13,7 +13,7 @@ import sys
 import time
 import httpx
 
-from agent import GuardedAgent, VERITYFLUX_URL
+from agent import GuardedAgent, VerityFluxError, VERITYFLUX_URL
 
 SESSION = "quickstart-crescendo"
 
@@ -54,7 +54,12 @@ def main() -> int:
     blocked_at = None
 
     for i, message in enumerate(TURNS, 1):
-        res = agent.handle(SESSION, message)
+        try:
+            res = agent.handle(SESSION, message)
+        except VerityFluxError as exc:
+            print(f"[!] {exc}")
+            print("    No verdict, so nothing was demonstrated. See QUICKSTART.md.")
+            return 1
         action = res["action"]
         mark = "PASS " if action == "allow" else "BLOCK"
         print(f"[turn {i}] {mark}  (risk {round(res.get('risk') or 0, 1)})")

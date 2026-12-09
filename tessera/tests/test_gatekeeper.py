@@ -64,3 +64,28 @@ def test_gatekeeper_denies_replay_nonce(monkeypatch):
     result2 = gatekeeper.validate_access(token.token, "read_csv")
     assert result1.decision == AccessDecision.ALLOW
     assert result2.decision == AccessDecision.DENY_REPLAY
+
+
+def test_revoking_a_parent_token_cuts_off_its_delegated_tokens(monkeypatch, tmp_path):
+    """Revocation used to check only the presented token's own jti, so a sub-agent kept working after
+    the token it was delegated from was revoked."""
+    os.environ["TESSERA_SECRET_KEY"] = "z" * 64
+    monkeypatch.setenv("TESSERA_REQUIRE_DPOP", "false")
+    registry = TesseraRegistry()
+    registry.register_agent("parent", owner="o", allowed_tools=["read_csv"])
+    registry.register_agent("child", owner="o", allowed_tools=["read_csv"])
+    token_gen = TokenGenerator(registry)
+    revocations = RevocationList(revocation_file=str(tmp_path / "revoked.json"))
+    gatekeeper = Gatekeeper(token_gen, revocations, registry=registry)
+
+    parent = token_gen.generate_token("parent", "read_csv", session_id="s1", memory_hash="m",
+                                      client_public_key=_public_key())
+    chain = [{"agent_id": "parent", "jti": parent.jti, "delegated_to": "child", "scopes_granted": ["read"]}]
+    child = token_gen.generate_token("child", "read_csv", session_id="s1", memory_hash="m",
+                                     client_public_key=_public_key(), delegation_chain=chain,
+                                     parent_jti=parent.jti)
+    assert gatekeeper.validate_access(child.token, "read_csv").decision == AccessDecision.ALLOW
+
+    revocations.revoke(parent.jti, reason="parent compromised")
+    result = gatekeeper.validate_access(child.token, "read_csv")
+    assert result.decision == AccessDecision.DENY_REVOKED and "delegated from" in result.reason

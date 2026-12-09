@@ -7,6 +7,11 @@ Provision VerityFlux login users.
     python manage_users.py disable --email a@b.com
     python manage_users.py enable  --email a@b.com
     python manage_users.py hash          # bcrypt hash for VERITYFLUX_BOOTSTRAP_ADMIN_PASSWORD_HASH
+    python manage_users.py mfa-enroll --email a@b.com   # authenticator-app codes (TOTP)
+    python manage_users.py mfa-reset  --email a@b.com   # lost device: remove MFA
+
+MFA policy at login: VERITYFLUX_REQUIRE_MFA=off|admins|all (default: admins in production, off otherwise).
+An account that has enrolled always needs its code, whatever the policy.
 
 Uses the same backend as the API: PostgreSQL when VERITYFLUX_DB_DSN is set,
 otherwise the JSON file at VERITYFLUX_USER_STORE_PATH (default data/users.json).
@@ -52,6 +57,8 @@ def main() -> None:
     for name in ("disable", "enable"):
         sub.add_parser(name).add_argument("--email", required=True)
     sub.add_parser("hash")
+    for name in ("mfa-enroll", "mfa-reset"):
+        sub.add_parser(name).add_argument("--email", required=True)
     args = parser.parse_args()
 
     if args.cmd == "hash":
@@ -70,7 +77,23 @@ def main() -> None:
         elif args.cmd == "list":
             for u in user_store.list_users(store):
                 state = "disabled" if u.get("disabled") else "active"
-                print(f"{u['email']:32s} {u['role']:8s} {u['organization_id']:16s} {state}")
+                mfa_state = "mfa" if u.get("mfa_enabled") else "no-mfa"
+                print(f"{u['email']:32s} {u['role']:8s} {u['organization_id']:16s} {state:8s} {mfa_state}")
+        elif args.cmd == "mfa-enroll":
+            from core import mfa
+            secret = mfa.new_secret()
+            print("Add this account to your authenticator app, by pasting the link into a QR generator")
+            print("you trust offline, or by typing the key in manually (time-based, 6 digits, 30 seconds):\n")
+            print(f"  link: {mfa.provisioning_uri(secret, args.email.strip().lower())}")
+            print(f"  key:  {secret}\n")
+            codes = user_store.enroll_mfa(store, args.email, secret, input("Code shown in the app: "))
+            print("\nMFA is on. Recovery codes, each works once if you lose the device.")
+            print("Store them in your password manager now; they won't be shown again:\n")
+            for code in codes:
+                print(f"  {code}")
+        elif args.cmd == "mfa-reset":
+            user_store.reset_mfa(store, args.email)
+            print(f"{args.email}: MFA removed")
         else:
             user_store.set_disabled(store, args.email, disabled=(args.cmd == "disable"))
             print(f"{args.email}: {args.cmd}d")

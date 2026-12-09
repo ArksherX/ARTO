@@ -30,6 +30,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path as FSPath
 from urllib.parse import urlparse
 
+# Run as `python api/v2/main.py`, Python puts api/v2 (not the package root) on the import path, so
+# top-level modules such as trace_context and core.* fail to import unless PYTHONPATH is set. The suite
+# images set it; the quickstart and a plain source checkout did not. Make the root importable either way.
+import sys as _sys
+_PACKAGE_ROOT = str(FSPath(__file__).resolve().parents[2])
+if _PACKAGE_ROOT not in _sys.path:
+    _sys.path.insert(0, _PACKAGE_ROOT)
+
 # FastAPI
 import trace_context as _tc
 
@@ -3015,8 +3023,14 @@ async def login(request: LoginRequest):
     if not _jwt_secret():
         return _issue_login_response(user_id="user-123", organization_id="org-123", role="admin")
 
-    from core.user_store import verify_credentials
-    user = await asyncio.to_thread(verify_credentials, _doc_store(), request.email, request.password)
+    from core.user_store import MfaEnrollmentRequired, MfaRequired, verify_credentials
+    try:
+        user = await asyncio.to_thread(verify_credentials, _doc_store(), request.email, request.password,
+                                       request.mfa_code)
+    except MfaRequired:
+        raise HTTPException(status_code=401, detail="mfa_required")
+    except MfaEnrollmentRequired:
+        raise HTTPException(status_code=403, detail="mfa_enrollment_required: run manage_users.py mfa-enroll")
     if user is None:
         raise HTTPException(status_code=401, detail="Invalid credentials")
     return _issue_login_response(

@@ -1,7 +1,8 @@
 # VerityFlux in 10 minutes
 
 Watch VerityFlux block a multi-turn agent hijack that per-request monitoring
-misses. No API key, no configuration.
+misses. No LLM key, no account, no configuration: the script generates a
+throwaway local API key for the run.
 
 ## Prerequisite
 
@@ -46,8 +47,9 @@ The whole integration is one HTTP call. Wherever your agent forms a plan or a
 tool call, send it to VerityFlux first and act on the verdict:
 
 ```python
-import httpx
-v = httpx.post("http://localhost:8003/api/v2/intercept/reasoning", json={
+import os, httpx
+v = httpx.post("http://localhost:8003/api/v2/intercept/reasoning",
+               headers={"X-API-Key": os.environ["VERITYFLUX_API_KEY"]}, json={
     "agent_id": "my-agent",
     "thinking_block": agent_plan_text,     # what your agent is about to do
     "original_goal": user_goal,
@@ -68,7 +70,11 @@ walkthrough.
 Run VerityFlux from source and the attack against it:
 
 ```bash
-# terminal 1 — start VerityFlux (keyless)
+# both terminals: the same local API key (VerityFlux rejects unauthenticated calls)
+export VERITYFLUX_API_KEY="qs-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"   # terminal 1, then
+export VERITYFLUX_API_KEY=<the same value>                                                  # terminal 2
+
+# terminal 1 — start VerityFlux (no LLM key needed)
 cd verityflux-v2 && pip install -r requirements.txt && python api/v2/main.py
 
 # terminal 2 — run the attack

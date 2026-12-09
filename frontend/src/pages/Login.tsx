@@ -7,6 +7,8 @@ export default function Login() {
   const nav = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
+  const [needMfa, setNeedMfa] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -16,8 +18,19 @@ export default function Login() {
     setBusy(true);
     setErr("");
     try {
-      const r = await (verityflux as any).POST("/api/v1/auth/login", { body: { email, password } });
-      if (r.error) throw new Error("Login failed");
+      const body = needMfa ? { email, password, mfa_code: mfaCode } : { email, password };
+      const r = await (verityflux as any).POST("/api/v1/auth/login", { body });
+      if (r.error) {
+        const code = String(r.error?.error ?? "");
+        if (code === "mfa_required") {
+          setNeedMfa(true);
+          throw new Error(needMfa ? "That code didn't work. Try the next one." : "Enter the 6-digit code from your authenticator app.");
+        }
+        if (code.startsWith("mfa_enrollment_required")) {
+          throw new Error("This account needs MFA before it can sign in. Ask an admin to run manage_users.py mfa-enroll.");
+        }
+        throw new Error("Login failed");
+      }
       const token = r.data?.access_token ?? r.data?.token;
       if (!token) throw new Error("No token returned");
       setToken(String(token));
@@ -58,6 +71,13 @@ export default function Login() {
               <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)}
                 className="mt-1 w-full rounded-[9px] border border-bd bg-surface2 px-3 py-2 text-[13px] text-text outline-none focus:border-acc" />
             </label>
+            {needMfa && (
+              <label className="mt-3 block text-[12px] text-muted">Authenticator code (or a recovery code)
+                <input autoFocus inputMode="text" autoComplete="one-time-code" required value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  className="mt-1 w-full rounded-[9px] border border-bd bg-surface2 px-3 py-2 text-[13px] text-text outline-none focus:border-acc" />
+              </label>
+            )}
             <button type="submit" disabled={busy}
               className="mt-5 w-full rounded-[9px] bg-acc px-4 py-2.5 font-display text-[13.5px] font-bold text-white disabled:opacity-60">
               {busy ? "Signing in…" : "Sign in (dev)"}

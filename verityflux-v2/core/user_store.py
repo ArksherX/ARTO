@@ -24,6 +24,31 @@ import bcrypt
 
 logger = logging.getLogger("verityflux.user_store")
 
+_PRIVATE_FIELDS = ("password_hash", "mfa_secret", "mfa_recovery_hashes", "mfa_last_step")
+
+
+class MfaRequired(Exception):
+    """Password was right; the account has MFA and no code (or a wrong one) was given."""
+
+
+class MfaEnrollmentRequired(Exception):
+    """Password was right; policy requires MFA for this account but it isn't enrolled."""
+
+
+def mfa_policy() -> str:
+    """VERITYFLUX_REQUIRE_MFA: off | admins | all. Default: admins in production, off otherwise."""
+    value = os.getenv("VERITYFLUX_REQUIRE_MFA", "").strip().lower()
+    if value in ("off", "admins", "all"):
+        return value
+    production = (os.getenv("MLRT_MODE", "").lower() == "prod" or os.getenv("MODE", "").lower() == "prod"
+                  or os.getenv("VERITYFLUX_ENV", "").lower() in ("prod", "production"))
+    return "admins" if production else "off"
+
+
+def _mfa_required_for(user: Dict[str, Any]) -> bool:
+    policy = mfa_policy()
+    return policy == "all" or (policy == "admins" and user.get("role") == "admin")
+
 DOC_NAME = "users.json"
 ROLES = ("admin", "analyst")
 MIN_PASSWORD_LENGTH = 12
@@ -112,7 +137,57 @@ def list_users(store) -> List[Dict[str, Any]]:
 
 
 def _public(user: Dict[str, Any]) -> Dict[str, Any]:
-    return {k: v for k, v in user.items() if k != "password_hash"}
+    public = {k: v for k, v in user.items() if k not in _PRIVATE_FIELDS}
+    public["mfa_enabled"] = bool(user.get("mfa_secret"))
+    return public
+
+
+def enroll_mfa(store, email: str, secret: str, confirm_code: str) -> List[str]:
+    """Turn on MFA once the user proves their app holds `secret`. Returns recovery codes (show once)."""
+    from core import mfa
+    email = _normalize_email(email)
+    users = _load(store)
+    if email not in users:
+        raise ValueError(f"user {email} not found")
+    step = mfa.verify(secret, confirm_code)
+    if step is None:
+        raise ValueError("that code doesn't match; check the app's clock and try again")
+    codes, hashes = mfa.new_recovery_codes()
+    users[email].update(mfa_secret=secret, mfa_recovery_hashes=hashes, mfa_last_step=step,
+                        mfa_enrolled_at=datetime.now(timezone.utc).isoformat())
+    _save(store, users)
+    return codes
+
+
+def reset_mfa(store, email: str) -> None:
+    """Remove MFA (lost device). The user must enrol again if policy requires it."""
+    email = _normalize_email(email)
+    users = _load(store)
+    if email not in users:
+        raise ValueError(f"user {email} not found")
+    for field in ("mfa_secret", "mfa_recovery_hashes", "mfa_last_step", "mfa_enrolled_at"):
+        users[email].pop(field, None)
+    _save(store, users)
+
+
+def _check_second_factor(store, email: str, users: Dict[str, Dict[str, Any]], mfa_code: Optional[str]) -> bool:
+    """True if mfa_code is a fresh TOTP code or an unused recovery code (which is then consumed)."""
+    from core import mfa
+    user = users[email]
+    if not mfa_code:
+        return False
+    step = mfa.verify(user["mfa_secret"], mfa_code, last_step=int(user.get("mfa_last_step", -1)))
+    if step is not None:
+        user["mfa_last_step"] = step
+        _save(store, users)
+        return True
+    used = mfa.match_recovery(mfa_code, list(user.get("mfa_recovery_hashes") or []))
+    if used is not None:
+        user["mfa_recovery_hashes"] = [h for h in user["mfa_recovery_hashes"] if h != used]
+        _save(store, users)
+        logger.warning("Recovery code used for %s (%d left)", email, len(user["mfa_recovery_hashes"]))
+        return True
+    return False
 
 
 def ensure_bootstrap_admin(store) -> None:
@@ -140,8 +215,13 @@ def ensure_bootstrap_admin(store) -> None:
     logger.info("Seeded bootstrap admin %s", email)
 
 
-def verify_credentials(store, email: str, password: str) -> Optional[Dict[str, Any]]:
-    """The user's public record on success, else None. Never says which part failed."""
+def verify_credentials(store, email: str, password: str,
+                       mfa_code: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """The user's public record on success, else None. Never says which part failed.
+
+    After a correct password: an account with MFA raises MfaRequired when no code is given (a wrong
+    code returns None, like a wrong password); an account policy says needs MFA but that hasn't
+    enrolled raises MfaEnrollmentRequired."""
     ensure_bootstrap_admin(store)
     users = _load(store)
     if not users:
@@ -154,4 +234,11 @@ def verify_credentials(store, email: str, password: str) -> Optional[Dict[str, A
         return None
     if user.get("disabled"):
         return None
+    if user.get("mfa_secret"):
+        if not mfa_code:
+            raise MfaRequired()
+        if not _check_second_factor(store, _normalize_email(email), users, mfa_code):
+            return None
+    elif _mfa_required_for(user):
+        raise MfaEnrollmentRequired()
     return _public(user)

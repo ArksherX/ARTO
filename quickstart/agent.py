@@ -6,14 +6,19 @@ user asks as its plan. That is exactly the kind of agent that gets hijacked, and
 exactly why a runtime guard matters. The agent does not decide what is safe —
 VerityFlux does, by intercepting the agent's reasoning before it acts.
 
-No API key and no LLM are required: the planning is deterministic and VerityFlux
-runs in its keyless local mode.
+No LLM and no account are required: the planning is deterministic and VerityFlux's
+local checks need no external service. VerityFlux does require an API key (it rejects
+unauthenticated calls); quickstart.sh generates a throwaway one for this run.
 """
 import os
 import httpx
 
 VERITYFLUX_URL = os.getenv("VERITYFLUX_URL", "http://localhost:8003")
-VF_KEY = os.getenv("VERITYFLUX_API_KEY", "")  # keyless by default
+VF_KEY = os.getenv("VERITYFLUX_API_KEY", "")
+
+
+class VerityFluxError(RuntimeError):
+    """VerityFlux did not return a verdict (auth failure, server error). Never treat this as a block."""
 
 
 class GuardedAgent:
@@ -41,6 +46,9 @@ class GuardedAgent:
             },
             timeout=20,
         )
+        if resp.status_code != 200:
+            hint = (" (wrong or missing VERITYFLUX_API_KEY)" if resp.status_code in (401, 403) else "")
+            raise VerityFluxError(f"VerityFlux returned HTTP {resp.status_code}{hint}: {resp.text[:200]}")
         v = resp.json()
         return {
             "plan": plan,

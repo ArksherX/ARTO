@@ -662,13 +662,16 @@ def _is_admin(authorization: Optional[str]) -> bool:
 
 
 def _require_register_auth(authorization: Optional[str]) -> None:
-    """Operators register agents: admin required in production, or when opted in."""
-    if _strict_prod_mode() or _registration_auth_required():
+    """Operators register agents: admin required under ANY production marker, or when opted in.
+
+    Uses _any_production_marker(), not _strict_prod_mode(): setting only TESSERA_ENV=production
+    (the obvious switch) used to leave registration open to anyone."""
+    if _any_production_marker() or _registration_auth_required():
         verify_admin(authorization)
 
 
 def _agent_proof_required() -> bool:
-    return (_strict_prod_mode() or _registration_auth_required()
+    return (_any_production_marker() or _registration_auth_required()
             or os.getenv("TESSERA_REQUIRE_AGENT_PROOF", "false").lower() in ("1", "true", "yes"))
 
 
@@ -700,9 +703,9 @@ def _registration_auth_required() -> bool:
 
 
 def _require_registration_auth(authorization: Optional[str]) -> None:
-    """Opt-in (TESSERA_REQUIRE_REGISTRATION_AUTH): require the admin bearer key for
-    agent registration and token issuance. Closes unauthenticated self-registration
-    / token-minting. Default off, so the demo self-registration flow is unchanged."""
+    """TESSERA_REQUIRE_REGISTRATION_AUTH: require the admin bearer key for agent registration
+    and token issuance outside production too. Production (any marker) always requires it;
+    the default stays off in development so the keyless demo flow is unchanged."""
     if _registration_auth_required():
         verify_admin(authorization)
 
