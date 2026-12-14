@@ -709,28 +709,32 @@ async def request_logging_middleware(request: Request, call_next):
     response = await call_next(request)
     elapsed = time.monotonic() - start
 
-    # Best-effort ledger logging -- never let logging failures break responses
-    try:
-        ledger = _get_ledger()
-        traceparent = request.headers.get("traceparent", "")
-        tracestate = request.headers.get("tracestate", "")
-        ledger.append_event(
-            actor_id="api_server",
-            action_type="API_REQUEST",
-            status="SUCCESS" if response.status_code < 400 else "WARNING",
-            evidence={
-                "summary": f"{request.method} {request.url.path}",
-                "method": request.method,
-                "path": str(request.url.path),
-                "status_code": response.status_code,
-                "elapsed_ms": round(elapsed * 1000, 2),
-                "client": request.client.host if request.client else "unknown",
-                "traceparent": traceparent,
-                "tracestate": tracestate,
-            },
-        )
-    except Exception:
-        logger.exception("Failed to log request to ledger")
+    # Best-effort ledger logging -- never let logging failures break responses.
+    # Every HTTP request is recorded as an API_REQUEST event; on a read-heavy
+    # deployment this self-telemetry can swamp the audit view, so
+    # VESTIGIA_LOG_API_REQUESTS=false disables it (default on, behaviour unchanged).
+    if os.getenv("VESTIGIA_LOG_API_REQUESTS", "true").strip().lower() not in ("0", "false", "no", "off"):
+        try:
+            ledger = _get_ledger()
+            traceparent = request.headers.get("traceparent", "")
+            tracestate = request.headers.get("tracestate", "")
+            ledger.append_event(
+                actor_id="api_server",
+                action_type="API_REQUEST",
+                status="SUCCESS" if response.status_code < 400 else "WARNING",
+                evidence={
+                    "summary": f"{request.method} {request.url.path}",
+                    "method": request.method,
+                    "path": str(request.url.path),
+                    "status_code": response.status_code,
+                    "elapsed_ms": round(elapsed * 1000, 2),
+                    "client": request.client.host if request.client else "unknown",
+                    "traceparent": traceparent,
+                    "tracestate": tracestate,
+                },
+            )
+        except Exception:
+            logger.exception("Failed to log request to ledger")
 
     # Propagate trace-context headers from the inbound request
     traceparent = request.headers.get("traceparent")
