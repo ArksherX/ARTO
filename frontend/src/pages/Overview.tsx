@@ -23,7 +23,7 @@ export default function Overview() {
         }
         sub={
           <>
-            <span>Acme AI Platform · prod</span>
+            <span>Demo workspace</span>
             <span aria-hidden>·</span>
             {source === "live" ? <span className="text-ok">● Live</span> : <span className="text-muted2">● Sample · API offline</span>}
             {source === "sample" && <SampleBadge />}

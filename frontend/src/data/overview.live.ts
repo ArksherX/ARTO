@@ -72,7 +72,7 @@ export function useOverview() {
 
       const model: OverviewModel = {
         posture: issues
-          ? { title: "Attention needed", detail: `${issues} item${issues > 1 ? "s" : ""} need review`, tone: ledgerValid === false ? "crit" : "high" }
+          ? { title: "Attention needed", detail: `${issues} item${issues > 1 ? "s" : ""} ${issues > 1 ? "need" : "needs"} review`, tone: ledgerValid === false ? "crit" : "high" }
           : { title: "All clear", detail: "no open items", tone: "ok" },
         kpis: [
           { label: "Agents governed", value: Number.isNaN(agents) ? "—" : agents.toLocaleString(), meta: "Tessera" },
