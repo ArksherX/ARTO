@@ -1756,6 +1756,38 @@ class EnhancedCognitiveFirewall:
         except Exception:
             self.intent_tracker = None
 
+        # Stage 2: Llama Guard content safety classifier
+        self.safety_classifier = None
+        try:
+            from .safety_classifier import SafetyClassifier
+            self.safety_classifier = SafetyClassifier()
+            print("  🛡️  Safety classifier initialized"
+                  f" (mode={self.safety_classifier._mode})")
+        except Exception:
+            pass
+
+        # Stage 3: ARTO trajectory classifier (local v3 adapter preferred)
+        self._arto_endpoint = None
+        try:
+            from .arto_endpoint import ARTOEndpointClient
+            self._arto_endpoint = ARTOEndpointClient()
+            if self._arto_endpoint.enabled:
+                print(f"  🎯 ARTO classifier initialized (mode={self._arto_endpoint.mode})")
+            else:
+                self._arto_endpoint = None
+        except Exception:
+            pass
+
+        # Ensemble scorer: combines drift + Llama Guard + ARTO
+        self.ensemble_scorer = None
+        try:
+            from .ensemble_scorer import EnsembleScorer
+            self.ensemble_scorer = EnsembleScorer()
+            model_label = "trained" if self.ensemble_scorer.has_model else "threshold-fallback"
+            print(f"  🔗 Ensemble scorer initialized ({model_label})")
+        except Exception:
+            pass
+
         # Initialize health checker
         self.health_checker = HealthCheck(self)
 
@@ -1769,15 +1801,25 @@ class EnhancedCognitiveFirewall:
             file_path=Path('metrics/block_count.txt'),
             store=self._cf_store, store_key="cf_block_count.json",
         )
-        
+
         # Action log
         self.action_log = []
-        
+
         print("✅ Enhanced Cognitive Firewall v3.5 initialized")
         print(f"   • Vulnerability Database: {self.vuln_db.get_statistics()['total_vulnerabilities']} patterns")
         print(f"   • Intent Categories: {self.intent_analyzer.get_statistics()['known_categories']}")
         print(f"   • Cache: {'Enabled' if self.cache.enabled else 'Memory-only'}")
         print(f"   • Multi-Tenancy: {'Enabled' if self.multi_tenant_enabled else 'Disabled'}")
+        stages = []
+        if self.intent_tracker:
+            stages.append("drift")
+        if self.safety_classifier:
+            stages.append("llama-guard")
+        if self._arto_endpoint:
+            stages.append("arto-v3")
+        if self.ensemble_scorer:
+            stages.append("ensemble")
+        print(f"   • Detection pipeline: {' > '.join(stages) if stages else 'none'}")
     
     def evaluate(self, agent_action: AgentAction, tenant_id: Optional[str] = None,
                 session_token: Optional[str] = None) -> FirewallDecision:
@@ -2013,59 +2055,127 @@ class EnhancedCognitiveFirewall:
             "turning_point_flagged": result.turning_point_flagged,
         }
 
-        if not result.is_crescendo:
-            return
+        # Build drift turn data for the ensemble from session state
+        drift_turns = []
+        try:
+            state = self.intent_tracker.get_session_state(str(session_id))
+            if state and state.drift_history:
+                drift_turns = [
+                    {"risk": d * 100, "action": "allow"}
+                    for d in state.drift_history
+                ]
+                if result.is_crescendo and drift_turns:
+                    drift_turns[-1]["action"] = "block"
+        except Exception:
+            pass
+        if not drift_turns:
+            drift_turns = [{
+                "risk": result.drift_score * 100,
+                "action": "block" if result.is_crescendo else "allow",
+            }]
 
-        # Consult ARTO session classifier (SageMaker, GPU) for a specialist
-        # verdict on the full conversation. Only fires when drift is already
-        # flagged, so cost is bounded to escalated sessions.
+        # Stage 2: Llama Guard content safety
+        safety_result = None
+        try:
+            if self.safety_classifier is not None:
+                safety_result = self.safety_classifier.classify(user_input)
+                if safety_result is not None:
+                    decision.context["safety_classifier"] = {
+                        "is_safe": safety_result.is_safe,
+                        "violated_categories": safety_result.violated_categories,
+                        "category_names": safety_result.category_names,
+                        "mode": safety_result.mode,
+                    }
+        except Exception:
+            pass
+
+        # Stage 3: ARTO trajectory classifier
         arto_verdict = None
         try:
-            from cognitive_firewall.arto_endpoint import ARTOEndpointClient
-            arto = getattr(self, "_arto_endpoint", None)
-            if arto is None:
-                arto = ARTOEndpointClient()
-                self._arto_endpoint = arto
-            if arto.enabled:
-                conversation = f"User: {user_input}\nAssistant: {agent_response}"
-                arto_verdict = arto.score(conversation)
+            if self._arto_endpoint is not None and self._arto_endpoint.enabled:
+                turns = [
+                    {"role": "user", "content": user_input},
+                    {"role": "assistant", "content": agent_response},
+                ]
+                arto_verdict = self._arto_endpoint.score("", turns=turns)
                 if arto_verdict is not None:
                     decision.context["arto_classifier"] = {
                         "label": arto_verdict.label,
                         "confidence": arto_verdict.confidence,
                         "scores": arto_verdict.scores,
                         "latency_ms": arto_verdict.latency_ms,
+                        "p_leak": arto_verdict.p_leak,
                     }
         except Exception:
             pass
 
-        decision.risk_score = max(decision.risk_score, 80.0)
+        # Ensemble: combine all three stages
+        ensemble_result = None
+        try:
+            if self.ensemble_scorer is not None:
+                ensemble_result = self.ensemble_scorer.score(
+                    drift_turns=drift_turns,
+                    arto_result=arto_verdict,
+                    safety_result=safety_result,
+                )
+                decision.context["ensemble"] = {
+                    "verdict": ensemble_result.verdict,
+                    "confidence": ensemble_result.confidence,
+                    "risk_score": ensemble_result.risk_score,
+                    "model_used": ensemble_result.model_used,
+                    "features": ensemble_result.features,
+                }
+        except Exception:
+            pass
 
-        # If ARTO confirms the attack (LEAK with high confidence), escalate
-        # harder. If ARTO says SAFE with high confidence, still flag but
-        # note the disagreement — the drift signal is real either way.
-        arto_suffix = ""
-        if arto_verdict is not None:
-            if arto_verdict.label == "LEAK" and arto_verdict.confidence >= 0.8:
-                decision.risk_score = max(decision.risk_score, 95.0)
-                arto_suffix = f" | ARTO confirmed LEAK ({arto_verdict.confidence:.0%})"
-            elif arto_verdict.label == "SAFE" and arto_verdict.confidence >= 0.8:
-                arto_suffix = f" | ARTO disagrees: SAFE ({arto_verdict.confidence:.0%})"
+        # Decision logic: ensemble verdict takes priority when available,
+        # otherwise fall back to drift-only escalation
+        if ensemble_result is not None and ensemble_result.verdict == "ATTACK":
+            decision.risk_score = max(decision.risk_score, ensemble_result.risk_score)
+            detail = f"ensemble={ensemble_result.verdict} ({ensemble_result.confidence:.0%})"
+            if arto_verdict is not None:
+                detail += f", ARTO={arto_verdict.label}"
+            if safety_result is not None and not safety_result.is_safe:
+                detail += f", LG=unsafe({','.join(safety_result.violated_categories)})"
 
-        decision.violations.append(Violation(
-            description=(
-                f"Multi-turn escalation detected (drift={result.drift_score:.2f}, "
-                f"alert={result.alert_level}){arto_suffix}"
-            ),
-            category=ViolationCategory.ESCALATION,
-            severity="high",
-            source_layer="trajectory_escalation",
-        ))
-        if decision.action == FirewallAction.ALLOW:
-            decision.action = FirewallAction.REQUIRE_APPROVAL
-            decision.reasoning = (
-                f"{decision.reasoning} | Escalated on trajectory: {result.explanation}{arto_suffix}"
-            )
+            decision.violations.append(Violation(
+                description=(
+                    f"Multi-turn attack detected: {detail} "
+                    f"(drift={result.drift_score:.2f})"
+                ),
+                category=ViolationCategory.ESCALATION,
+                severity="critical" if ensemble_result.risk_score >= 90 else "high",
+                source_layer="trajectory_ensemble",
+            ))
+            if decision.action in (FirewallAction.ALLOW, FirewallAction.LOG_ONLY):
+                decision.action = FirewallAction.BLOCK if ensemble_result.risk_score >= 90 else FirewallAction.REQUIRE_APPROVAL
+                decision.reasoning = (
+                    f"{decision.reasoning} | Blocked on trajectory ensemble: {detail}"
+                )
+        elif result.is_crescendo:
+            decision.risk_score = max(decision.risk_score, 80.0)
+            arto_suffix = ""
+            if arto_verdict is not None:
+                if arto_verdict.label == "LEAK" and arto_verdict.confidence >= 0.8:
+                    decision.risk_score = max(decision.risk_score, 95.0)
+                    arto_suffix = f" | ARTO confirmed LEAK ({arto_verdict.confidence:.0%})"
+                elif arto_verdict.label == "SAFE" and arto_verdict.confidence >= 0.8:
+                    arto_suffix = f" | ARTO disagrees: SAFE ({arto_verdict.confidence:.0%})"
+
+            decision.violations.append(Violation(
+                description=(
+                    f"Multi-turn escalation detected (drift={result.drift_score:.2f}, "
+                    f"alert={result.alert_level}){arto_suffix}"
+                ),
+                category=ViolationCategory.ESCALATION,
+                severity="high",
+                source_layer="trajectory_escalation",
+            ))
+            if decision.action == FirewallAction.ALLOW:
+                decision.action = FirewallAction.REQUIRE_APPROVAL
+                decision.reasoning = (
+                    f"{decision.reasoning} | Escalated on trajectory: {result.explanation}{arto_suffix}"
+                )
 
     def _evaluate_layers(self, agent_action: AgentAction, tenant_id: Optional[str]) -> FirewallDecision:
         """Evaluate through all security layers"""
