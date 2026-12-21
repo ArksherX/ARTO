@@ -86,7 +86,10 @@ class ARTOLocalClassifier:
             dev = "cuda" if torch.cuda.is_available() else "cpu"
             model.to(dev)
 
-            tok = AutoTokenizer.from_pretrained(self._adapter_path)
+            try:
+                tok = AutoTokenizer.from_pretrained(self._adapter_path)
+            except Exception:
+                tok = AutoTokenizer.from_pretrained(self.BASE_MODEL)
             if tok.pad_token is None:
                 tok.pad_token = tok.eos_token
             if model.config.pad_token_id is None:
