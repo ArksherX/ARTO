@@ -142,3 +142,4 @@ vestigia/vestigia_anchors/
 *.pem
 !**/tests/fixtures/*.pem
 vestigia/keys/
+trained_adapter_v3/
