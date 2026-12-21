@@ -58,6 +58,15 @@ jobs:
           (cd tessera && ../venv/bin/pytest -q tests)
           (cd verityflux-v2 && ../venv/bin/pytest -q tests/unit)
 
+      - name: Detection pipeline regression gate (D1/D2 smoke)
+        env:
+          VERITYFLUX_EMBEDDING_BACKEND: "hash"
+          VERITYFLUX_ENSEMBLE_PATH: "models/ensemble_model.joblib"
+          MLRT_INTEGRATION_ENABLED: "false"
+        run: |
+          venv/bin/pip install -q joblib 'scikit-learn==1.9.1' numpy
+          (cd verityflux-v2 && ../venv/bin/pytest -v tests/regression/test_detection_regression.py -s)
+
       - name: Check vendored shared packages are current
         run: |
           python3 ops/sync_shared.py --check
