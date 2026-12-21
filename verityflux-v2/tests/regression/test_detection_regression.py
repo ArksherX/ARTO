@@ -138,8 +138,8 @@ class TestDetectionRegression:
     (10-12 items) and the threshold-fallback scorer is weaker.
     """
 
-    MIN_TPR = 0.40
-    MAX_FPR = 0.60
+    MIN_TPR = 0.60
+    MAX_FPR = 0.50
 
     def test_ensemble_loads(self, ensemble):
         assert ensemble.enabled

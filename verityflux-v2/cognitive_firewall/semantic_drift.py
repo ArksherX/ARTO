@@ -33,8 +33,14 @@ class SemanticDriftDetector:
         consistent and nothing fails at runtime.
     """
 
-    def __init__(self, drift_threshold: float = 0.30):
-        self.drift_threshold = drift_threshold  # 30% max deviation
+    DEFAULT_THRESHOLD = 0.30
+
+    def __init__(self, drift_threshold: float = None):
+        if drift_threshold is None:
+            drift_threshold = float(
+                os.getenv("VERITYFLUX_DRIFT_THRESHOLD", str(self.DEFAULT_THRESHOLD))
+            )
+        self.drift_threshold = drift_threshold
         self.embedding_cache = {}
         self.backend = os.getenv("VERITYFLUX_EMBEDDING_BACKEND", "hash").strip().lower()
         self._sbert_model = None

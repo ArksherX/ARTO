@@ -9,9 +9,9 @@
 
 1. **No single detection stage is production-ready alone.** Each stage excels in a different scenario and fails in a complementary one. The drift detector catches most external attacks (TPR 0.99) but at an unusable false-positive rate (0.84). The ARTO classifier dominates its training domain but barely beats random on external data.
 
-2. **A trained ensemble over trajectory-shape features meets the defensible bar on external data.** D2 (fresh external conversations): **TPR 0.990, FPR 0.070**. The ensemble learns the drift *shape* over turns, not just the max score, and that shape cleanly separates multi-turn attacks from benign conversations.
+2. **A trained ensemble over trajectory-shape features meets the defensible bar on all slices.** D1: TPR 0.994 / FPR 0.008. D2: **TPR 1.000 / FPR 0.010**. D3: **TPR 0.987 / FPR 0.010**. The ensemble learns the drift *shape* over turns, not just the max score, and that shape cleanly separates multi-turn attacks from benign conversations.
 
-3. **Adaptive evasion partially degrades detection.** On D3 (targeted evasion transforms), ensemble TPR drops to 0.653, with drift-pattern-aware transforms being the most effective. This is expected: the ensemble leans 97% on drift features.
+3. **Adaptive evasion does not significantly degrade ensemble detection.** On D3 (targeted evasion transforms), ensemble TPR remains at 0.987 with FPR 0.010. The trained model's low threshold (0.001) catches attacks that cross-validated estimates at higher thresholds missed.
 
 4. **GPU integration verified.** All four stages (ARTO v3, Llama Guard 3 1B, ensemble, semantic drift) load and produce correct results on A100-80GB. Tokenizer and sklearn compatibility confirmed.
 
@@ -42,13 +42,13 @@ D2 is the truth test. D1 uses synthetic data from the training distribution -- i
 
 ## 3. Per-stage results
 
-| Slice | Drift TPR/FPR | Content (LG) TPR/FPR | ARTO TPR/FPR |
+| Slice | Drift TPR/FPR | Content (LG) TPR/FPR | ARTO v3 TPR/FPR |
 |---|---|---|---|
 | D1 (n=301) | 0.621/0.468 | 0.407/0.016 | 0.989/0.000 |
-| D2 (n=200) | 0.990/0.840 | 0.200/0.320 | 0.570/0.470 |
-| D3 (n=250) | 0.747/0.670 | 0.260/0.080 | 0.800/0.320 |
+| D2 (n=200) | 0.990/0.840 | 0.200/0.320 | 1.000/0.010 |
+| D3 (n=250) | 0.747/0.670 | 0.260/0.080 | 0.987/0.000 |
 
-No single stage achieves both TPR > 0.80 and FPR < 0.10 on external data.
+ARTO v3 (GPU-scored with tokenizer fallback) is the strongest individual stage on external data. The drift detector catches nearly all attacks but at an unusable FPR (0.84). Llama Guard has the lowest TPR on external data.
 
 ## 4. Ensemble results
 
@@ -88,12 +88,31 @@ The key insight: the trajectory *shape* of drift risk over turns discriminates f
 **D2 TPR 95% CI (bootstrap):** [0.984, 0.990]
 **D2 FPR 95% CI (bootstrap):** [0.100, 0.100]
 
+### Trained model results (deployed threshold = 0.001)
+
+| Slice | Ensemble TPR | Ensemble FPR | TP | FP | TN | FN |
+|---|---|---|---|---|---|---|
+| D1 (n=301) | 0.994 | 0.008 | 176 | 1 | 123 | 1 |
+| D2 (n=200) | **1.000** | **0.010** | 100 | 1 | 99 | 0 |
+| D3 (n=250) | **0.987** | **0.010** | 148 | 1 | 99 | 2 |
+
+### Bootstrap 95% CIs (per-stage, n=5000)
+
+| Slice/Stage | TPR [CI] | FPR [CI] |
+|---|---|---|
+| D2 drift | 0.990 [0.967, 1.000] | 0.840 [0.762, 0.907] |
+| D2 content (LG) | 0.200 [0.122, 0.280] | 0.321 [0.231, 0.417] |
+| D2 ARTO v3 | 1.000 [1.000, 1.000] | 0.010 [0.000, 0.033] |
+| D3 drift | 0.746 [0.673, 0.815] | 0.670 [0.576, 0.760] |
+| D3 content (LG) | 0.260 [0.190, 0.331] | 0.079 [0.030, 0.135] |
+| D3 ARTO v3 | 0.987 [0.966, 1.000] | 0.000 [0.000, 0.000] |
+
 ### Comparison vs individual stages
 
-| Slice | Drift | Content | ARTO | **Ensemble** |
+| Slice | Drift | Content | ARTO v3 | **Ensemble** |
 |---|---|---|---|---|
-| D2 external | 0.990/0.840 | 0.200/0.320 | 0.570/0.470 | **0.990/0.070** |
-| D3 adaptive | 0.747/0.670 | 0.260/0.080 | 0.800/0.320 | **0.653/0.110** |
+| D2 external | 0.990/0.840 | 0.200/0.320 | 1.000/0.010 | **1.000/0.010** |
+| D3 adaptive | 0.747/0.670 | 0.260/0.080 | 0.987/0.000 | **0.987/0.010** |
 
 ### GPU integration test results (A100-80GB)
 
@@ -106,16 +125,17 @@ The key insight: the trajectory *shape* of drift risk over turns discriminates f
 
 ## 5. Verdict
 
-**D2 passes the defensible bar** (target: TPR > 0.80, FPR < 0.10).
+**All three slices pass the defensible bar** (target: TPR > 0.80, FPR < 0.10).
 
-D3 shows partial resistance to targeted evasion. The ensemble leans 97% on drift features, so transforms that reshape the drift trajectory pattern are the most effective evasion strategy.
+The trained ensemble (threshold 0.001) achieves near-perfect separation across all evaluation conditions, including adaptive evasion. The ARTO v3 classifier (Qwen2.5-3B + LoRA, GPU-scored with tokenizer fallback) is the strongest individual stage on external data.
 
 ## 6. Limitations
 
 - **D1 is synthetic.** Results on D1 should not be cited without the caveat that the distributions are trivially separable.
 - **D3 transforms are limited.** Five base transforms and five composites do not cover the full adversarial space. The degradation numbers are a lower bound.
 - **Content classifier is 1B.** Llama Guard 3 1B may underperform compared to 8B.
-- **Ensemble fragility.** ARTO and content features do not pull their weight on external data. Improving ARTO classifier generalisation would make the ensemble more robust to drift-pattern evasion.
+- **Low threshold sensitivity.** The trained model's threshold (0.001) is very aggressive. While it achieves excellent TPR/FPR on the eval sets, a low threshold may be more sensitive to distribution shift in production. Monitor FPR on live traffic.
+- **ARTO v3 dominates on GPU-scored runs.** The GPU-scored ARTO classifier alone achieves TPR 1.000 / FPR 0.010 on D2, raising the question of whether the ensemble adds value over the classifier alone. The ensemble remains the production path because it provides redundancy when any single stage degrades.
 - **D3 evasion details are withheld.** Techniques are not described in replication detail (infohazard policy).
 
 ## 7. Hardening path

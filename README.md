@@ -19,7 +19,7 @@ the agent acting outside its delegated scope, the action nobody can prove happen
 | | Component | What it does |
 |---|---|---|
 | 🔑 | **[Tessera](tessera/)** | Agent identity and access. Short-lived JWT/DPoP tokens, issued only to agents that prove they hold their own registered Ed25519 key; delegation with narrowed scopes, revocation, RBAC/SSO. |
-| 🛡️ | **[VerityFlux](verityflux-v2/)** | Runtime enforcement. Cognitive firewall, trajectory-level escalation detection, Llama Guard safety layer, OWASP-style scanning, parameter narrowing, per-tenant escalation contracts. |
+| 🛡️ | **[VerityFlux](verityflux-v2/)** | Runtime enforcement. Three-stage detection pipeline (semantic drift + Llama Guard + trajectory classifier) with a trained ensemble, cognitive firewall, OWASP-style scanning, parameter narrowing, per-tenant escalation contracts. |
 | 📜 | **[Vestigia](vestigia/)** | Tamper-evident evidence. Hash-chained audit ledger, forensics, SIEM/OTel export. |
 
 ```mermaid
@@ -308,7 +308,7 @@ python ops/sync_shared.py --check
 ## Repo Index
 - `tessera/` — IAM + access control
 - `vestigia/` — audit + forensics
-- `verityflux-v2/` — verification/scanning (`manage_users.py` provisions login users)
+- `verityflux-v2/` — verification/scanning (`manage_users.py` provisions login users; `EVAL_REPORT.md` for detection eval results)
 - `frontend/` — unified React operator console for all three services
 - `escalation_contract/` — deadline-bound findings and per-tenant enforcement stages
 - `trajectory_metrics/` — decay-delta turning-point detection for multi-turn escalation
@@ -319,6 +319,35 @@ python ops/sync_shared.py --check
 - `scripts/reset_demo_state.sh` — archive-first local demo reset
 - `integration_contract.md` — contract schema
 - `USE_CASE_GUIDE.md` — operator workflows and component usage patterns
+
+---
+
+## VerityFlux Detection Pipeline
+
+VerityFlux uses a three-stage detection pipeline to catch multi-turn agent attacks that single-request filters miss:
+
+| Stage | Model | Role |
+|---|---|---|
+| **Semantic drift** | all-MiniLM-L6-v2 (sentence-transformers) | Tracks whether a conversation drifts from its stated goal over turns |
+| **Content classifier** | Llama Guard 3 1B | Per-turn safety classification against standard harm categories |
+| **Trajectory classifier** | Qwen2.5-3B + LoRA adapter | Detects exfiltration patterns at the full trajectory level |
+| **Ensemble** | Gradient boosted classifier | Combines trajectory-shape features from all stages for a final verdict |
+
+The ensemble learns the *shape* of drift risk over turns, not just the peak score. Multi-turn attacks typically spike drift early then normalize; benign conversations maintain moderate drift throughout.
+
+### Evaluated performance
+
+Tested on three independent datasets: D1 (held-out synthetic, n=301), D2 (fresh external conversations from SafeMTData + WildChat-1M, n=200), and D3 (adaptive evasion transforms, n=250).
+
+| Slice | Ensemble TPR | Ensemble FPR |
+|---|---|---|
+| D1 internal (n=301) | 0.994 | 0.008 |
+| D2 external (n=200) | **1.000** | **0.010** |
+| D3 adaptive (n=250) | **0.987** | **0.010** |
+
+All three slices pass the defensible bar (target: TPR > 0.80, FPR < 0.10). Full evaluation methodology, per-stage breakdowns, bootstrap CIs, and multi-seed stability results are in [`verityflux-v2/EVAL_REPORT.md`](verityflux-v2/EVAL_REPORT.md).
+
+All four stages verified on A100-80GB GPU. The pipeline runs locally with no external API dependencies at inference time.
 
 ---
 
@@ -336,6 +365,8 @@ python ops/sync_shared.py --check
 - LLM adapter connectivity: **hardened** (timeouts for all providers, Ollama pre-flight, error diagnostics)
 - Agent onboarding: **working** (single register, bulk upload, Tessera import, capability declarations)
 - Runtime enforcement: **working** (reasoning interception, A2A handoff contamination checks, memory filtering, cross-agent memory poisoning alerts, adversarial scoring, session drift, protocol integrity)
+- Three-stage detection pipeline + ensemble: **evaluated** (D2 TPR 1.000 / FPR 0.010; all slices pass defensible bar; GPU-verified on A100)
+- D1/D2 regression gate: **in CI** (re-scores smoke subsets on each merge to main)
 - Open-source UI: **working** (shared hybrid forensic console theme across Tessera, Vestigia, and VerityFlux)
 - Demo reset: **working** (archive-first reset for clean local recordings)
 - Production deployment: **in hardening** for self-hosted pilots (API key pipeline, scan_mode metadata, capability-based risk assessment)
