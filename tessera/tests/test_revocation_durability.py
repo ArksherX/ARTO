@@ -149,6 +149,17 @@ def test_checks_recover_after_the_database_drops_connections(pg_env):
     assert not rl.is_revoked("still-valid")
 
 
+def test_an_unreachable_redis_does_not_stall_startup(tmp_path, monkeypatch):
+    import time
+    monkeypatch.delenv("TESSERA_DB_DSN", raising=False)
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("REDIS_HOST", "127.0.0.1")
+    monkeypatch.setenv("REDIS_PORT", "1")
+    started = time.monotonic()
+    assert RevocationList(revocation_file=str(tmp_path / "rev.json")).redis is None
+    assert time.monotonic() - started < 3
+
+
 class _BrokenStore:
     def contains(self, jti):
         raise RuntimeError("database down")

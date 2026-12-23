@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 import json
 import logging
 
-from .revocation import _PostgresRevocationStore
+from .revocation import _PostgresRevocationStore, redis_fail_fast
 
 logger = logging.getLogger("tessera.db_persistence")
 
@@ -38,7 +38,8 @@ class ProductionPersistence:
             host=os.getenv('REDIS_HOST', 'localhost'),
             port=int(os.getenv('REDIS_PORT', '6379')),
             db=int(os.getenv('REDIS_DB', '0')),
-            decode_responses=True
+            decode_responses=True,
+            **redis_fail_fast()
         )
         
         # Test connections

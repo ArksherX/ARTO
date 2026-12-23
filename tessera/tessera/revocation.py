@@ -16,6 +16,20 @@ try:
 except Exception:  # pragma: no cover - optional dependency at runtime
     redis = None
 
+
+def redis_fail_fast() -> dict:
+    """
+    Client options for Redis as an optional cache.
+
+    Newer redis-py versions retry a failed connection with growing delays, which
+    would stall every token check while Redis is down. PostgreSQL or the local
+    set gives the answer in that case, so one quick attempt is enough.
+    """
+    from redis.backoff import NoBackoff
+    from redis.retry import Retry
+    return {"socket_connect_timeout": 1, "socket_timeout": 1, "retry": Retry(NoBackoff(), 0)}
+
+
 class _PostgresRevocationStore:
     """
     Durable revocation set in PostgreSQL.
@@ -139,9 +153,9 @@ class RevocationList:
         db = int(os.getenv("REDIS_DB", "0"))
         try:
             if redis_url:
-                self.redis = redis.from_url(redis_url, decode_responses=True, socket_connect_timeout=2)
+                self.redis = redis.from_url(redis_url, decode_responses=True, **redis_fail_fast())
             else:
-                self.redis = redis.Redis(host=host, port=port, db=db, decode_responses=True, socket_connect_timeout=2)
+                self.redis = redis.Redis(host=host, port=port, db=db, decode_responses=True, **redis_fail_fast())
             self.redis.ping()
         except Exception:
             self.redis = None
