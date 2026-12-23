@@ -7576,6 +7576,34 @@
         ]
       }
     },
+    "/api/v2/health/details": {
+      "get": {
+        "description": "What is protecting traffic right now, for signed-in operators.",
+        "operationId": "health_details_api_v2_health_details_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Health Details",
+        "tags": [
+          "Health"
+        ]
+      }
+    },
     "/api/v2/intercept/reasoning": {
       "post": {
         "description": "Intercept and evaluate an agent's reasoning block in real-time.",
@@ -8688,7 +8716,7 @@
     },
     "/health": {
       "get": {
-        "description": "Health check endpoint",
+        "description": "Public liveness: status only. Models, stores and regions are in /api/v2/health/details.",
         "operationId": "health_check_health_get",
         "responses": {
           "200": {
