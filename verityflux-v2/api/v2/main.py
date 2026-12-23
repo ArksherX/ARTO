@@ -5929,6 +5929,14 @@ async def demo_score(req: DemoScoreRequest, request: Request):
         # True only when the LLM itself returned this verdict, not when an earlier layer settled it.
         "live": decided_by == "llm_scorer",
     }
+    # Why a layer gave no answer, so a deliberate skip is not shown as a failure.
+    not_run = {}
+    if "deberta" not in layers:
+        not_run["injection_classifier"] = "no_answer"
+    if "llamaguard" not in layers:
+        not_run["safety_classifier"] = "no_answer" if getattr(sc, "enabled", True) else "not_enabled"
+    if decided_by != "llm_scorer":
+        not_run["llm_scorer"] = "no_answer" if decided_by is None else "not_needed"
     hostility = result.hostility_score
     reasoning = result.reasoning
     intent = result.intent_class
@@ -5957,6 +5965,7 @@ async def demo_score(req: DemoScoreRequest, request: Request):
         "requires_review": needs_review,
         "layers": layers,
         "decided_by": decided_by,
+        "not_run": not_run,
         "pipeline": "live",
     }
 
