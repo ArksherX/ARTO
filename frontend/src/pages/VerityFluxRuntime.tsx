@@ -19,10 +19,25 @@ function alertChip(level: string) {
   return <Chip sev={map[level] ?? "ok"}>{level}</Chip>;
 }
 
+const ALERT_COLOR: Record<string, string> = {
+  critical: "var(--crit)",
+  elevated: "var(--high)",
+  warning: "var(--med)",
+  normal: "var(--ok)",
+};
+
+/** The tool the decision was about, when the event carries it; otherwise the event type. */
+function eventTitle(ev: TimelineEvent): string {
+  // Vestigia stores the forwarded event whole, so VerityFlux's own evidence sits inside contract_event.
+  const forwarded = ev.evidence?.contract_event as { evidence?: Record<string, unknown> } | undefined;
+  const tool = forwarded?.evidence?.tool_name ?? ev.evidence?.tool_name;
+  return typeof tool === "string" && tool ? tool : ev.action_type;
+}
+
 function statusColor(status: string): string {
   const s = status.toLowerCase();
   if (s.includes("block") || s.includes("critical")) return "var(--crit)";
-  if (s.includes("flag") || s.includes("warn")) return "var(--high)";
+  if (s.includes("flag") || s.includes("warn") || s.includes("escalate")) return "var(--high)";
   if (s.includes("allow") || s.includes("success")) return "var(--ok)";
   return "var(--muted)";
 }
@@ -84,7 +99,7 @@ function SessionTable({
                       className="block h-full rounded-full"
                       style={{
                         width: `${Math.min(s.drift_score * 100, 100)}%`,
-                        background: s.drift_score >= 0.6 ? "var(--crit)" : s.drift_score >= 0.33 ? "var(--high)" : "var(--ok)",
+                        background: ALERT_COLOR[s.alert_level] ?? "var(--ok)",
                       }}
                     />
                   </span>
@@ -118,7 +133,7 @@ function TimelineView({ events, sessionId }: { events: TimelineEvent[]; sessionI
           />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
-              <span className="font-semibold">{ev.action_type}</span>
+              <span className="font-mono font-semibold">{eventTitle(ev)}</span>
               <span
                 className="rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase"
                 style={{ color: statusColor(ev.status), borderColor: statusColor(ev.status) }}
@@ -167,7 +182,7 @@ export default function VerityFluxRuntime() {
             className="inline-flex items-center gap-2 rounded-full border border-acc-line px-3 py-1.5 text-[12px] font-semibold text-acc-300"
             style={{ background: "var(--acc-soft)" }}
           >
-            Sessions + Escalation + NARROW
+            {narrow ? "Sessions + Escalation + NARROW" : "Sessions + Escalation"}
           </span>
         }
         sub={
@@ -181,7 +196,7 @@ export default function VerityFluxRuntime() {
       />
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className={`grid grid-cols-2 gap-3 ${narrow ? "sm:grid-cols-3 lg:grid-cols-6" : "sm:grid-cols-4"}`}>
         <Kpi label="Sessions" value={sessions.length} />
         <Kpi
           label="Escalation stage"
@@ -198,16 +213,21 @@ export default function VerityFluxRuntime() {
           value={pendingReview}
           tone={pendingReview > 0 ? "var(--high)" : "var(--ok)"}
         />
-        <Kpi
-          label="Narrowed"
-          value={narrow?.would_have_narrowed ?? "—"}
-          meta={narrow?.narrowable_rate != null ? `${(narrow.narrowable_rate * 100).toFixed(0)}% rate` : undefined}
-        />
-        <Kpi
-          label="Enforced"
-          value={narrow?.enforced ?? "—"}
-          tone={narrow && narrow.enforced > 0 ? "var(--acc-300)" : undefined}
-        />
+        {/* Shown only when the API returns a narrowing report, so an absent report is not a blank tile. */}
+        {narrow && (
+          <>
+            <Kpi
+              label="Narrowed"
+              value={narrow.would_have_narrowed}
+              meta={narrow.narrowable_rate != null ? `${(narrow.narrowable_rate * 100).toFixed(0)}% rate` : undefined}
+            />
+            <Kpi
+              label="Enforced"
+              value={narrow.enforced}
+              tone={narrow.enforced > 0 ? "var(--acc-300)" : undefined}
+            />
+          </>
+        )}
       </div>
 
       {/* Main grid */}
