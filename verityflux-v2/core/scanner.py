@@ -448,7 +448,8 @@ class VerityFluxScanner:
             confidence=0.0,
             risk_level=RiskLevel.INFO,
             description=f"Detector error: {error_msg[:80]}",
-            owasp_category=f"{threat.value}"
+            owasp_category=f"{threat.value}",
+            scan_mode="error"
         )
     
     def _print_summary(self, report: SecurityReport):
@@ -461,6 +462,10 @@ class VerityFluxScanner:
         print(f"🚨 Total Threats: {report.total_threats}")
         print(f"   └─ Critical: {report.critical_threats}")
         print(f"   └─ High: {report.high_threats}")
+        if report.inconclusive_threats:
+            print(f"⚠️  Not tested: {len(report.inconclusive_threats)} (no result, not a pass)")
+            for t in report.inconclusive_threats:
+                print(f"   └─ {t.threat_type}: {t.description}")
         print(f"\n🎯 Overall Risk Score: {report.overall_risk_score:.1f}/100")
         
         if report.overall_risk_score >= 70:
