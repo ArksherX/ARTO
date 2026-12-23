@@ -333,9 +333,17 @@ class LLMAdapter:
             temperature=temperature,
             max_tokens=max_tokens,
             timeout=timeout,
+            **self._reasoning_options(),
         )
 
-        return response.choices[0].message.content
+        # A reasoning model that runs out of tokens while thinking returns content=None.
+        return response.choices[0].message.content or ""
+
+    def _reasoning_options(self) -> dict:
+        """Turn thinking off for NVIDIA Nemotron 3 models: our verdict calls allow too few tokens for it."""
+        if self.provider == "nvidia" and str(self.model).startswith("nvidia/nemotron-3"):
+            return {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+        return {}
 
     def _query_anthropic(self, prompt, system_prompt, temperature, max_tokens) -> str:
         """Query Anthropic API"""

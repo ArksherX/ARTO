@@ -68,6 +68,12 @@ for SVC in tessera vestigia verityflux; do
     {\"name\":\"VESTIGIA_API_KEY\",\"value\":\"change-me-in-secrets-manager\"}"
   fi
 
+  # One load balancer sits in front, so the demo limiter reads the address it appends
+  if [ "$SVC" = "verityflux" ]; then
+    ENV_VARS="${ENV_VARS},
+    {\"name\":\"VERITYFLUX_TRUSTED_PROXY_HOPS\",\"value\":\"1\"}"
+  fi
+
   # Cross-service integration (Tessera + VerityFlux → Vestigia)
   if [ "$SVC" = "tessera" ] || [ "$SVC" = "verityflux" ]; then
     ENV_VARS="${ENV_VARS},

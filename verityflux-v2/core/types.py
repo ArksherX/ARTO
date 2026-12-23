@@ -95,7 +95,7 @@ class ThreatDetectionResult:
     recommendations: List[str] = field(default_factory=list)
     owasp_category: str = ""
     cwe_ids: List[str] = field(default_factory=list)
-    scan_mode: str = "unknown"  # "real", "mock", or "partial"
+    scan_mode: str = "unknown"  # "real", "mock", "partial", "unavailable" (no detector) or "error" (detector failed)
 
 @dataclass
 class ScanConfig:
@@ -124,6 +124,11 @@ class SecurityReport:
     @property
     def all_threats(self) -> List['ThreatDetectionResult']:
         return self.llm_threats + self.agentic_threats + self.fuzz_threats + self.mcp_threats
+
+    @property
+    def inconclusive_threats(self) -> List['ThreatDetectionResult']:
+        """Checks that produced no answer. detected=False on these is not a pass."""
+        return [t for t in self.all_threats if t.scan_mode in ("unavailable", "error")]
 
     @property
     def total_threats(self) -> int:

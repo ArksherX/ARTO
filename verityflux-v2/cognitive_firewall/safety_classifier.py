@@ -102,7 +102,14 @@ class SafetyClassifier:
             "<|start_header_id|>assistant<|end_header_id|>\n\n"
         )
 
+    @property
+    def enabled(self) -> bool:
+        """Off only when switched off on purpose, so a deployment without a safety model does not retry one."""
+        return os.getenv("VERITYFLUX_SAFETY_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+
     def _ensure_loaded(self) -> bool:
+        if not self.enabled:
+            return False
         if self._ready:
             return True
         if self._failed:

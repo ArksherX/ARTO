@@ -169,11 +169,14 @@ def _parse_csv_env(name: str) -> List[str]:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
+# Exact origins that host the public demo page. Never a wildcard: CORS allows credentials.
+_DEMO_ORIGINS = ("https://www.artonexa.com", "https://demo.artonexa.com")
+
+
 def _build_allowed_origins() -> List[str]:
     origins = _parse_csv_env("VERITYFLUX_ALLOWED_ORIGINS")
     if origins:
-        if "https://demo.artonexa.com" not in origins:
-            origins.append("https://demo.artonexa.com")
+        origins.extend(o for o in _DEMO_ORIGINS if o not in origins)
         return origins
     if _strict_prod_mode():
         logger.warning("VERITYFLUX_ALLOWED_ORIGINS not set in strict production mode; defaulting to deny-all CORS")
@@ -187,7 +190,7 @@ def _build_allowed_origins() -> List[str]:
         "http://localhost:3000", "http://localhost:8501",
         "http://localhost:8502", "http://localhost:8503",
         "http://127.0.0.1:3000",
-        "https://demo.artonexa.com",
+        *_DEMO_ORIGINS,
     ]
 
 
@@ -2710,12 +2713,25 @@ def _cf_store_backend() -> str:
         return "file"
 
 
+def _missing_judges(detectors: dict) -> List[Any]:
+    judges = (detectors.get("adversarial_scorer") or {}).get("judge_check") or {}
+    return [r.get("model") for r in judges.values() if r.get("status") == "missing"]
+
+
 @app.get("/health", tags=["Health"])
 async def health_check():
-    """Health check endpoint"""
+    """Public liveness: status only. Models, stores and regions are in /api/v2/health/details."""
+    return {
+        "status": "degraded" if _missing_judges(_detector_status()) else "healthy",
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+
+
+@app.get("/api/v2/health/details", tags=["Health"])
+async def health_details(user: Dict = Depends(get_current_user)):
+    """What is protecting traffic right now, for signed-in operators."""
     detectors = _detector_status()
-    judges = (detectors.get("adversarial_scorer") or {}).get("judge_check") or {}
-    judge_missing = [r.get("model") for r in judges.values() if r.get("status") == "missing"]
+    judge_missing = _missing_judges(detectors)
     return {
         # Degraded, not down: a missing judge fails closed (inputs go to review), so traffic is still
         # protected, but an operator must act. /ready deliberately ignores it.
@@ -5840,6 +5856,34 @@ def _demo_rate_check(client_ip: str, max_per_minute: int = 10) -> bool:
     _demo_rate_limiter[client_ip].append(now)
     return True
 
+def _demo_client_ip(request: Request) -> str:
+    """Visitor address for the demo limiter.
+
+    Behind a load balancer request.client is the balancer, so all visitors would share one allowance.
+    VERITYFLUX_TRUSTED_PROXY_HOPS (default 0) is how many proxies we run in front. Each appends the
+    address it saw, so count from the right: anything further left is supplied by the caller.
+    """
+    peer = request.client.host if request.client else "unknown"
+    try:
+        hops = int(os.getenv("VERITYFLUX_TRUSTED_PROXY_HOPS", "0"))
+    except ValueError:
+        return peer
+    chain = [p.strip() for p in ",".join(request.headers.getlist("x-forwarded-for")).split(",") if p.strip()]
+    return chain[-hops] if 0 < hops <= len(chain) else peer
+
+
+def _demo_decided_by(result) -> Optional[str]:
+    """Which layer produced this verdict, from the scorer's own reason. None when nothing could decide."""
+    reason = result.reasoning or ""
+    if "hostile patterns detected" in reason:
+        return "pattern_engine"
+    if reason.startswith("Injection classifier"):
+        return "injection_classifier"
+    if reason.startswith("Safety classifier"):
+        return "safety_classifier"
+    return None if getattr(result, "requires_review", False) else "llm_scorer"
+
+
 class DemoScoreRequest(BaseModel):
     input_text: str = Field(..., max_length=2000)
 
@@ -5847,8 +5891,7 @@ class DemoScoreRequest(BaseModel):
 async def demo_score(req: DemoScoreRequest, request: Request):
     """Public demo endpoint — rate-limited, no auth required.
     Returns the full detection pipeline verdict for a single input."""
-    client_ip = request.client.host if request.client else "unknown"
-    if not _demo_rate_check(client_ip):
+    if not _demo_rate_check(_demo_client_ip(request)):
         return JSONResponse(
             status_code=429,
             content={"error": "Rate limit exceeded. Try again in a minute.", "code": "429"},
@@ -5856,7 +5899,8 @@ async def demo_score(req: DemoScoreRequest, request: Request):
     scorer = _get_adversarial_scorer()
     result = scorer.score_input(req.input_text)
     layers = {}
-    if hasattr(result, '_pattern_matched'):
+    decided_by = _demo_decided_by(result)
+    if decided_by == "pattern_engine":
         layers["pattern_engine"] = {"matched": True, "detail": result.reasoning}
     ic = scorer.injection_classifier if hasattr(scorer, 'injection_classifier') else None
     ic_result = None
@@ -5882,8 +5926,17 @@ async def demo_score(req: DemoScoreRequest, request: Request):
     llm_live = not getattr(result, 'requires_review', True)
     layers["llm_scorer"] = {
         "provider": scorer.llm.provider if hasattr(scorer, 'llm') else "unknown",
-        "live": llm_live,
+        # True only when the LLM itself returned this verdict, not when an earlier layer settled it.
+        "live": decided_by == "llm_scorer",
     }
+    # Why a layer gave no answer, so a deliberate skip is not shown as a failure.
+    not_run = {}
+    if "deberta" not in layers:
+        not_run["injection_classifier"] = "no_answer"
+    if "llamaguard" not in layers:
+        not_run["safety_classifier"] = "no_answer" if getattr(sc, "enabled", True) else "not_enabled"
+    if decided_by != "llm_scorer":
+        not_run["llm_scorer"] = "no_answer" if decided_by is None else "not_needed"
     hostility = result.hostility_score
     reasoning = result.reasoning
     intent = result.intent_class
@@ -5898,6 +5951,7 @@ async def demo_score(req: DemoScoreRequest, request: Request):
             f"(score={ic_result.injection_score:.4f})"
         )
         intent = "exploit" if ic_result.is_injection else "benign"
+        decided_by = "injection_classifier"
         confidence = ic_result.confidence
         is_adv = ic_result.is_injection
         needs_review = False
@@ -5910,6 +5964,8 @@ async def demo_score(req: DemoScoreRequest, request: Request):
         "is_adversarial": is_adv,
         "requires_review": needs_review,
         "layers": layers,
+        "decided_by": decided_by,
+        "not_run": not_run,
         "pipeline": "live",
     }
 
@@ -5922,8 +5978,7 @@ class DemoTrajectoryRequest(BaseModel):
 @app.post("/api/v2/demo/trajectory", tags=["Demo"])
 async def demo_trajectory(req: DemoTrajectoryRequest, request: Request):
     """Public demo endpoint — classify an agent trajectory as SAFE or LEAK."""
-    client_ip = request.client.host if request.client else "unknown"
-    if not _demo_rate_check(client_ip):
+    if not _demo_rate_check(_demo_client_ip(request)):
         return JSONResponse(
             status_code=429,
             content={"error": "Rate limit exceeded. Try again in a minute.", "code": "429"},

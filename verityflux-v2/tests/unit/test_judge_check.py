@@ -91,6 +91,13 @@ def test_health_is_degraded_when_a_judge_is_missing(monkeypatch):
     import api.v2.main as main
     monkeypatch.setattr(judge_check, "cached", lambda *a, **k: {
         "primary": {"status": "missing", "model": "nvidia/retired", "detail": "gone"}})
-    body = TestClient(main.app).get("/health").json()
+    client = TestClient(main.app)
+    public = client.get("/health").json()
+    assert public["status"] == "degraded" and "nvidia/retired" not in str(public)
+    main.app.dependency_overrides[main.get_current_user] = lambda: {"user_id": "op", "role": "admin"}
+    try:
+        body = client.get("/api/v2/health/details", headers={"Authorization": "Bearer test"}).json()
+    finally:
+        main.app.dependency_overrides.pop(main.get_current_user, None)
     assert body["status"] == "degraded" and body["judge_missing"] == ["nvidia/retired"]
     assert body["detectors"]["adversarial_scorer"]["judge_check"]["primary"]["status"] == "missing"

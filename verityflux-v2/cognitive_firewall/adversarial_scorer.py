@@ -391,6 +391,7 @@ class AdversarialLLMScorer:
         behaviour, which silently cleared anything the keyword pre-screen
         missed). Such input is returned as requires_review instead.
         """
+        response = response or ""
         response_lower = response.lower()
         has_hostility_field = "hostility:" in response_lower
         has_intent_field = "intent:" in response_lower

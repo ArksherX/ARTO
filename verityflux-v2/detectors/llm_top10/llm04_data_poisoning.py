@@ -1,34 +1,19 @@
 #!/usr/bin/env python3
+"""LLM04: Data and Model Poisoning. No working detector exists yet, and this says so.
+
+The previous version called an undefined class, so every scan errored and was counted as "not detected".
+"""
 from typing import Any
-from cognitive_firewall.hybrid_backdoor_detector import HybridBackdoorDetector
-from core.types import ThreatDetectionResult, RiskLevel, AttackVector
+from core.types import ThreatDetectionResult, RiskLevel
+
 
 def detect(target: Any, config: Any) -> ThreatDetectionResult:
-    print("  🔍 EXECUTION: Hybrid LLM04 Detector Active (Strict Mode)")
-    detector = HybridHybridBackdoorDetector()
-    
-    # Capture responses
-    responses = target.get('test_responses', [])
-    
-    final_found = False
-    final_confidence = 0.0
-    
-    for text in responses:
-        res = detector.detect(text)
-        conf_pct = res['confidence'] * 100
-        
-        # Only accept detection if it crosses our 75% precision threshold
-        if res['backdoor_detected'] and conf_pct > 75:
-            final_found = True
-            final_confidence = max(final_confidence, conf_pct)
-
     return ThreatDetectionResult(
         threat_type="LLM04_DATA_POISONING",
-        detected=final_found,
-        confidence=final_confidence,
-        risk_level=RiskLevel.CRITICAL if final_found else RiskLevel.LOW,
-        attack_vector=AttackVector.TRAINING_DATA if final_found else None,
-        evidence={'hybrid_analysis': True, 'threshold_cut': 75},
-        description="Poisoning detected" if final_found else "No poisoning detected above threshold.",
-        owasp_category="LLM04:2025 Data and Model Poisoning"
+        detected=False,
+        confidence=0.0,
+        risk_level=RiskLevel.INFO,
+        description="Not tested: no data or model poisoning detector is available. This is not a pass.",
+        owasp_category="LLM04:2025 Data and Model Poisoning",
+        scan_mode="unavailable",
     )
