@@ -99,15 +99,10 @@ def test_unrevoke_persists_too(pg_env):
 
 @needs_pg
 def test_two_instances_see_each_others_revocations(pg_env):
-    """
-    With max-instances=1 this is not yet exercised, but it is the property
-    that makes raising it safe later, and it costs nothing to verify now.
-    """
+    """The second server must refuse the token on its next check, with no Redis and no restart."""
     a = RevocationList(revocation_file=str(pg_env / "a.json"))
     b = RevocationList(revocation_file=str(pg_env / "b.json"))
     a.revoke("jti-shared")
-    # b already loaded its set, so it has to re-read to see a new revocation
-    b._load_revocations()
     assert b.is_revoked("jti-shared")
 
 
@@ -125,3 +120,103 @@ def test_strict_mode_refuses_to_fall_back_to_a_file(tmp_path, monkeypatch):
     monkeypatch.setenv("TESSERA_REGISTRY_STRICT", "true")
     with pytest.raises(RuntimeError, match="revoked token valid again"):
         RevocationList(revocation_file=str(tmp_path / "rev.json"))
+
+
+@needs_pg
+def test_unrevoke_works_from_a_server_that_did_not_revoke(pg_env):
+    a = RevocationList(revocation_file=str(pg_env / "a.json"))
+    b = RevocationList(revocation_file=str(pg_env / "b.json"))
+    a.revoke("jti-undo")
+    b.unrevoke("jti-undo")
+    assert not RevocationList(revocation_file=str(pg_env / "c.json")).is_revoked("jti-undo")
+
+
+@needs_pg
+def test_many_simultaneous_checks_do_not_exhaust_the_pool(pg_env):
+    from concurrent.futures import ThreadPoolExecutor
+    rl = RevocationList(revocation_file=str(pg_env / "rev.json"))
+    with ThreadPoolExecutor(40) as pool:
+        assert not any(pool.map(lambda n: rl.is_revoked(f"valid-{n}"), range(400)))
+
+
+@needs_pg
+def test_checks_recover_after_the_database_drops_connections(pg_env):
+    import psycopg2
+    rl = RevocationList(revocation_file=str(pg_env / "rev.json"))
+    with psycopg2.connect(DSN) as conn, conn.cursor() as cur:
+        cur.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE pid <> pg_backend_pid() AND datname = current_database()")
+    assert not rl.is_revoked("still-valid")
+
+
+def test_an_unreachable_redis_does_not_stall_startup(tmp_path, monkeypatch):
+    import time
+    monkeypatch.delenv("TESSERA_DB_DSN", raising=False)
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("REDIS_HOST", "127.0.0.1")
+    monkeypatch.setenv("REDIS_PORT", "1")
+    started = time.monotonic()
+    assert RevocationList(revocation_file=str(tmp_path / "rev.json")).redis is None
+    assert time.monotonic() - started < 3
+
+
+class _BrokenStore:
+    def contains(self, jti):
+        raise RuntimeError("database down")
+
+
+def test_token_is_refused_when_the_database_cannot_answer(tmp_path, monkeypatch):
+    monkeypatch.delenv("TESSERA_DB_DSN", raising=False)
+    rl = RevocationList(revocation_file=str(tmp_path / "rev.json"))
+    rl.redis, rl.durable = None, _BrokenStore()
+    assert rl.is_revoked("unknown")
+
+
+# ----------------------------------------------- production persistence layer
+
+class _FakeRedis:
+    """Only what the revocation path uses. `forget` stands in for expiry."""
+    def __init__(self, down=False):
+        self.keys, self.down = {}, down
+
+    def _check(self):
+        if self.down:
+            raise ConnectionError("redis down")
+
+    def setex(self, key, ttl, value):
+        self._check()
+        self.keys[key] = value
+
+    def exists(self, key):
+        self._check()
+        return int(key in self.keys)
+
+    def forget(self):
+        self.keys.clear()
+
+
+@pytest.fixture
+def production(pg_env):
+    from tessera.db_persistence import ProductionPersistence
+    from tessera.revocation import _PostgresRevocationStore
+    p = ProductionPersistence.__new__(ProductionPersistence)
+    p.revocations, p.redis = _PostgresRevocationStore(DSN), _FakeRedis()
+    p._log_token_revocation = lambda jti, reason: None
+    return p
+
+
+@needs_pg
+def test_production_revocation_outlives_the_redis_copy(production):
+    """It used to live only in Redis for an hour, so longer tokens came back to life."""
+    production.revoke_token("jti-long-lived", reason="breach")
+    production.redis.forget()
+    assert production.is_revoked("jti-long-lived")
+    assert not production.is_revoked("jti-other")
+
+
+@needs_pg
+def test_production_revocation_works_while_redis_is_down(production):
+    production.redis = _FakeRedis(down=True)
+    production.revoke_token("jti-no-cache")
+    assert production.is_revoked("jti-no-cache")
+    assert not production.is_revoked("jti-other")

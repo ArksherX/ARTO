@@ -410,7 +410,7 @@ class TokenRevoke(BaseModel):
 
 @app.post("/tokens/revoke")
 def revoke_token(req: TokenRevoke):
-    registry_adapter.persistence.revoke_token(req.jti, reason=req.reason, ttl=3600)
+    registry_adapter.persistence.revoke_token(req.jti, reason=req.reason)
     if METRICS_TOKEN_REVOCATIONS:
         METRICS_TOKEN_REVOCATIONS.inc()
     return {"success": True, "jti": req.jti}

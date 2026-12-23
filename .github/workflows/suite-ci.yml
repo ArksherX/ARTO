@@ -19,6 +19,21 @@ on:
 jobs:
   test-pyramid:
     runs-on: ubuntu-latest
+    services:
+      # For the Tessera durability tests, which skip without a database.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tessera_test
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: tessera_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U tessera_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -53,6 +68,7 @@ jobs:
           TESSERA_ADMIN_KEY: "tessera-demo-key-change-in-production"
           VERITYFLUX_API_KEY: "ci-verityflux-key"
           MLRT_INTEGRATION_ENABLED: "false"
+          TESSERA_TEST_DSN: "host=127.0.0.1 port=55432 user=tessera_test password=ci-only dbname=tessera_test"
         run: |
           (cd escalation_contract && ../venv/bin/pytest -q tests)
           (cd tessera && ../venv/bin/pytest -q tests)

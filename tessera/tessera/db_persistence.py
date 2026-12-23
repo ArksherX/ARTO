@@ -11,28 +11,35 @@ from redis import Redis
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timedelta
 import json
+import logging
+
+from .revocation import _PostgresRevocationStore, redis_fail_fast
+
+logger = logging.getLogger("tessera.db_persistence")
+
 
 class ProductionPersistence:
     """Thread-safe persistence using PostgreSQL + Redis"""
     
     def __init__(self):
         # PostgreSQL connection pool
-        self.pg_pool = ThreadedConnectionPool(
-            minconn=2,
-            maxconn=10,
+        pg = dict(
             dbname=os.getenv('POSTGRES_DB', 'tessera_iam'),
             user=os.getenv('POSTGRES_USER', 'tessera'),
             password=os.getenv('POSTGRES_PASSWORD', 'changeme'),
             host=os.getenv('POSTGRES_HOST', 'localhost'),
             port=os.getenv('POSTGRES_PORT', '5432')
         )
+        self.pg_pool = ThreadedConnectionPool(minconn=2, maxconn=10, **pg)
+        self.revocations = _PostgresRevocationStore(**pg)
         
         # Redis for fast lookups
         self.redis = Redis(
             host=os.getenv('REDIS_HOST', 'localhost'),
             port=int(os.getenv('REDIS_PORT', '6379')),
             db=int(os.getenv('REDIS_DB', '0')),
-            decode_responses=True
+            decode_responses=True,
+            **redis_fail_fast()
         )
         
         # Test connections
@@ -177,24 +184,43 @@ class ProductionPersistence:
             self.pg_pool.putconn(conn)
     
     # ========================================================================
-    # TOKEN REVOCATION (Redis - Sub-millisecond lookup)
+    # TOKEN REVOCATION (PostgreSQL, with Redis as a cache)
     # ========================================================================
     
-    def revoke_token(self, jti: str, reason: str = None, ttl: int = 3600):
-        """Add token to Redis revocation list"""
-        key = f"tessera:revoked:{jti}"
-        self.redis.setex(key, ttl, json.dumps({
-            'revoked_at': datetime.now().isoformat(),
-            'reason': reason
-        }))
-        
-        # Also log to PostgreSQL for audit
-        self._log_token_revocation(jti, reason)
-    
+    def revoke_token(self, jti: str, reason: str = None, ttl: int = 7 * 24 * 3600):
+        """
+        Revoke a token for good.
+
+        PostgreSQL holds the revocation and does not expire it. Redis is a fast
+        cache in front, so `ttl` only sets how long the cached copy lasts.
+        """
+        self.revocations.add(jti, reason)
+        try:
+            self.redis.setex(f"tessera:revoked:{jti}", ttl, json.dumps({
+                'revoked_at': datetime.now().isoformat(),
+                'reason': reason
+            }))
+        except Exception as exc:
+            logger.warning("Revocation saved, but not cached in Redis: %s", exc)
+
+        try:
+            self._log_token_revocation(jti, reason)
+        except Exception as exc:
+            logger.warning("Revocation saved, but token_metadata was not updated: %s", exc)
+
     def is_revoked(self, jti: str) -> bool:
-        """Check if token is revoked (Redis lookup)"""
-        return self.redis.exists(f"tessera:revoked:{jti}") > 0
-    
+        """Redis first, then PostgreSQL. Refuses the token if PostgreSQL cannot answer."""
+        try:
+            if self.redis.exists(f"tessera:revoked:{jti}") > 0:
+                return True
+        except Exception as exc:
+            logger.warning("Redis unavailable for a revocation check: %s", exc)
+        try:
+            return self.revocations.contains(jti)
+        except Exception as exc:
+            logger.error("Cannot check revocations in PostgreSQL, refusing the token: %s", exc)
+            return True
+
     def _log_token_revocation(self, jti: str, reason: str):
         """Log revocation to PostgreSQL"""
         conn = self.pg_pool.getconn()
