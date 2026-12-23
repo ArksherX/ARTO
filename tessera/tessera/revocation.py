@@ -5,6 +5,7 @@ from typing import Set, Optional
 import json
 import logging
 import os
+import threading
 from pathlib import Path
 from datetime import datetime
 
@@ -33,52 +34,55 @@ class _PostgresRevocationStore:
     );
     """
 
-    def __init__(self, dsn: str):
+    MAX_CONNECTIONS = 5
+
+    def __init__(self, dsn: Optional[str] = None, **connect_kwargs):
         import psycopg2
         import psycopg2.pool
-        self._pool = psycopg2.pool.SimpleConnectionPool(1, 5, dsn)
-        conn = self._pool.getconn()
-        try:
-            conn.autocommit = True
-            with conn.cursor() as cur:
-                cur.execute(self.DDL)
-        finally:
-            self._pool.putconn(conn)
+        self._errors = (psycopg2.OperationalError, psycopg2.InterfaceError)
+        # Every access check reads this store, from many request threads at once.
+        # The pool raises when it is empty, so callers wait for a slot instead.
+        self._slots = threading.BoundedSemaphore(self.MAX_CONNECTIONS)
+        self._pool = psycopg2.pool.ThreadedConnectionPool(1, self.MAX_CONNECTIONS, dsn, **connect_kwargs)
+        self._run(self.DDL)
 
     @property
     def backend(self) -> str:
         return "postgresql"
 
+    def _run(self, sql: str, params: tuple = (), fetch: bool = False):
+        """Run one statement. A connection the server has dropped is replaced and retried."""
+        with self._slots:
+            for attempt in range(self.MAX_CONNECTIONS + 1):
+                conn = self._pool.getconn()
+                broken = False
+                try:
+                    conn.autocommit = True
+                    with conn.cursor() as cur:
+                        cur.execute(sql, params)
+                        return cur.fetchall() if fetch else None
+                except self._errors:
+                    broken = True
+                    if attempt == self.MAX_CONNECTIONS:
+                        raise
+                finally:
+                    self._pool.putconn(conn, close=broken)
+
     def load(self) -> Set[str]:
-        conn = self._pool.getconn()
-        try:
-            with conn.cursor() as cur:
-                cur.execute("SELECT jti FROM tessera_revocations")
-                return {row[0] for row in cur.fetchall()}
-        finally:
-            self._pool.putconn(conn)
+        return {row[0] for row in self._run("SELECT jti FROM tessera_revocations", fetch=True)}
+
+    def contains(self, jti: str) -> bool:
+        return bool(self._run("SELECT 1 FROM tessera_revocations WHERE jti = %s", (jti,), fetch=True))
 
     def add(self, jti: str, reason: Optional[str] = None) -> None:
-        conn = self._pool.getconn()
-        try:
-            conn.autocommit = True
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO tessera_revocations (jti, reason) VALUES (%s, %s) "
-                    "ON CONFLICT (jti) DO NOTHING",
-                    (jti, reason),
-                )
-        finally:
-            self._pool.putconn(conn)
+        self._run(
+            "INSERT INTO tessera_revocations (jti, reason) VALUES (%s, %s) "
+            "ON CONFLICT (jti) DO NOTHING",
+            (jti, reason),
+        )
 
     def remove(self, jti: str) -> None:
-        conn = self._pool.getconn()
-        try:
-            conn.autocommit = True
-            with conn.cursor() as cur:
-                cur.execute("DELETE FROM tessera_revocations WHERE jti = %s", (jti,))
-        finally:
-            self._pool.putconn(conn)
+        self._run("DELETE FROM tessera_revocations WHERE jti = %s", (jti,))
 
 
 class RevocationList:
@@ -187,27 +191,41 @@ class RevocationList:
     def is_revoked(self, jti: str) -> bool:
         """Check if a token is revoked.
 
-        The durable file-backed set is authoritative: once revoked, a token
-        stays revoked regardless of Redis cache expiry. Redis is consulted only
-        as a fast path for tokens not already in the local set.
+        A hit in the local set or in Redis is enough to refuse. A miss in both
+        is not enough to allow when PostgreSQL is configured: another server may
+        have revoked the token, and Redis can be absent, down or expired. So the
+        database has the final word, and if it cannot be reached the token is
+        refused, because allowing it could honour a revoked credential.
         """
         if jti in self.revoked_tokens:
             return True
         if self.redis:
             try:
-                return self.redis.exists(f"tessera:revoked:{jti}") > 0
+                if self.redis.exists(f"tessera:revoked:{jti}") > 0:
+                    return True
             except Exception:
                 pass
+        if self.durable and jti:
+            try:
+                if not self.durable.contains(jti):
+                    return False
+            except Exception as exc:
+                logger.error("Cannot check revocations in PostgreSQL, refusing the token: %s", exc)
+                return True
+            self.revoked_tokens.add(jti)
+            return True
         return False
     
     def unrevoke(self, jti: str):
         """Remove a token from revocation list (file set and Redis cache)."""
-        if jti in self.revoked_tokens:
-            self.revoked_tokens.remove(jti)
-            if self.durable:
-                self.durable.remove(jti)
-            else:
-                self._save_revocations()
+        # The token may have been revoked by another server, so the database row
+        # goes even when this server never saw it.
+        known = jti in self.revoked_tokens
+        self.revoked_tokens.discard(jti)
+        if self.durable:
+            self.durable.remove(jti)
+        elif known:
+            self._save_revocations()
         if self.redis:
             try:
                 self.redis.delete(f"tessera:revoked:{jti}")
