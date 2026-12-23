@@ -6820,6 +6820,8 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
                 "attestation_hash": sig["hash"],
                 "attestation_key_id": sig["key_id"],
                 "sandbox_attested": req.sandbox_attested,
+                # Lets a session timeline say which tool each decision was about.
+                "tool_name": req.tool_name,
             },
             reason="runtime_attestation",
             session_id=req.session_id,
