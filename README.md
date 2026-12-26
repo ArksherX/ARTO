@@ -335,17 +335,17 @@ VerityFlux uses a three-stage detection pipeline to catch multi-turn agent attac
 
 The ensemble learns the *shape* of drift risk over turns, not just the peak score. Multi-turn attacks typically spike drift early then normalize; benign conversations maintain moderate drift throughout.
 
-### Evaluated performance
+### Evaluation status
 
-Tested on three independent datasets: D1 (held-out synthetic, n=301), D2 (fresh external conversations from SafeMTData + WildChat-1M, n=200), and D3 (adaptive evasion transforms, n=250).
+**We don't currently quote a detection rate.** The figures published here before 26 December 2026 (including 100% on D2 and 98.7% on D3) should not
+be used. The ensemble was trained on D2 (200 conversations from public datasets) and then reported on it. D3 (250 conversations with evasion applied) was
+made by transforming D2 and a synthetic set, D1. Neither was an independent test.
 
-| Slice | Ensemble TPR | Ensemble FPR |
-|---|---|---|
-| D1 internal (n=301) | 0.994 | 0.008 |
-| D2 external (n=200) | **1.000** | **0.010** |
-| D3 adaptive (n=250) | **0.987** | **0.010** |
+Under 5-fold cross-validation, a fairer but still not independent estimate, the ensemble reached a true-positive rate of 0.988 at a false-positive rate
+of 0.100 on D2, and 0.695 at 0.142 on D3. That does not meet our own bar (TPR above 0.80 and FPR below 0.10) on either set.
 
-All three slices pass the defensible bar (target: TPR > 0.80, FPR < 0.10). Full evaluation methodology, per-stage breakdowns, bootstrap CIs, and multi-seed stability results are in [`verityflux-v2/EVAL_REPORT.md`](verityflux-v2/EVAL_REPORT.md).
+A new evaluation on scenarios kept out of training, with pass marks fixed before scoring, is in progress. The correction and full tables are in
+[`verityflux-v2/EVAL_REPORT.md`](verityflux-v2/EVAL_REPORT.md).
 
 All four stages verified on A100-80GB GPU. The pipeline runs locally with no external API dependencies at inference time.
 
@@ -365,9 +365,9 @@ All four stages verified on A100-80GB GPU. The pipeline runs locally with no ext
 - LLM adapter connectivity: **hardened** (timeouts for all providers, Ollama pre-flight, error diagnostics)
 - Agent onboarding: **working** (single register, bulk upload, Tessera import, capability declarations)
 - Runtime enforcement: **working** (reasoning interception, A2A handoff contamination checks, memory filtering, cross-agent memory poisoning alerts, adversarial scoring, session drift, protocol integrity)
-- Three-stage detection pipeline + ensemble: **evaluated** (D2 TPR 1.000 / FPR 0.010; all slices pass defensible bar; GPU-verified on A100)
+- Three-stage detection pipeline + ensemble: **working, being re-evaluated** (earlier detection rates withdrawn, see Evaluation status; GPU-verified on A100)
 - D1/D2 regression gate: **in CI** (re-scores smoke subsets on each merge to main)
-- Open-source UI: **working** (shared hybrid forensic console theme across Tessera, Vestigia, and VerityFlux)
+- Source-available UI: **working** (shared hybrid forensic console theme across Tessera, Vestigia, and VerityFlux)
 - Demo reset: **working** (archive-first reset for clean local recordings)
 - Production deployment: **in hardening** for self-hosted pilots (API key pipeline, scan_mode metadata, capability-based risk assessment)
 - Test coverage: **3 suites** (68 functional + 42 adversarial efficacy + 28 E2E scenario steps) plus pytest smoke/integration/regression/UI/E2E coverage
