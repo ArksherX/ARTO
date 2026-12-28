@@ -1408,6 +1408,18 @@
             }
           },
           {
+            "description": "Leave out this server's own log of successful API calls. They stay in the ledger.",
+            "in": "query",
+            "name": "hide_routine_requests",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Leave out this server's own log of successful API calls. They stay in the ledger.",
+              "title": "Hide Routine Requests",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

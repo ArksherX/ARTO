@@ -1,10 +1,13 @@
+import { useState } from "react";
+import { ShowAllSwitch, statusTone } from "../components/ShowAllSwitch";
 import { Card, Kpi, PageHeader, SourceTag } from "../components/ui";
 import { useVestigia } from "../data/vestigia.live";
 import { sampleVestigia } from "../data/vestigia";
 import { EmptyRow, LoadingLine } from "../components/states";
 
 export default function Vestigia() {
-  const q = useVestigia();
+  const [showAll, setShowAll] = useState(false);
+  const q = useVestigia(showAll);
   const source = q.data?.source ?? "sample";
   const m = q.data?.data ?? sampleVestigia;
   const valid = m.integrity.valid;
@@ -63,6 +66,7 @@ export default function Vestigia() {
             <div><h3 className="font-display text-sm font-bold">Event ledger</h3><p className="text-[12px] text-muted">Immutable, hash-chained — newest first</p></div>
             <SourceTag source={source} />
           </div>
+          <div className="mb-3"><ShowAllSwitch on={showAll} onChange={setShowAll} /></div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[560px] border-collapse text-[12.5px]">
               <thead>
@@ -84,7 +88,7 @@ export default function Vestigia() {
                     <td className="border-b border-bdsoft py-2.5 pr-2 text-[10.5px] uppercase tracking-wide text-muted2">{e.source}</td>
                     <td className="border-b border-bdsoft py-2.5 pr-2"><span className="font-mono text-[11.5px]">{e.event}</span><div className="text-[10.5px] text-muted2">{e.summary}</div></td>
                     <td className="border-b border-bdsoft py-2.5 pr-2 font-mono text-[11px] text-acc-300">{e.hash}</td>
-                    <td className="border-b border-bdsoft py-2.5 text-[11px]" style={{ color: e.status === "WARNING" ? "var(--high)" : "var(--ok)" }}>{e.status}</td>
+                    <td className="border-b border-bdsoft py-2.5 text-[11px]" style={{ color: statusTone(e.status) }}>{e.status}</td>
                   </tr>
                 ))}
               </tbody>

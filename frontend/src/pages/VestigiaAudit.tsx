@@ -1,9 +1,12 @@
+import { useState } from "react";
+import { ShowAllSwitch, statusTone } from "../components/ShowAllSwitch";
 import { Card, PageHeader, SourceTag } from "../components/ui";
 import { EmptyRow, LoadingLine } from "../components/states";
 import { useVestigiaEvents } from "../data/vestigiaViews.live";
 
 export default function VestigiaAudit() {
-  const q = useVestigiaEvents(25);
+  const [showAll, setShowAll] = useState(false);
+  const q = useVestigiaEvents(25, showAll);
   const source = q.data?.source ?? "sample";
   const rows = q.data?.data ?? [];
 
@@ -12,6 +15,7 @@ export default function VestigiaAudit() {
       <PageHeader title="Vestigia · Audit Trail" sub={<><span>append-only · hash-chained</span><SourceTag source={source} /></>} />
       <LoadingLine show={q.isPending} />
       <Card>
+        <div className="mb-3"><ShowAllSwitch on={showAll} onChange={setShowAll} /></div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[620px] border-collapse text-[12.5px]">
             <thead>
@@ -35,7 +39,7 @@ export default function VestigiaAudit() {
                   <td className="border-b border-bdsoft py-2.5 pr-2 font-mono text-[11.5px]">{e.event}</td>
                   <td className="max-w-[260px] truncate border-b border-bdsoft py-2.5 pr-2 text-[11.5px] text-muted">{e.summary}</td>
                   <td className="border-b border-bdsoft py-2.5 pr-2 font-mono text-[11px] text-acc-300">{e.hash}</td>
-                  <td className="border-b border-bdsoft py-2.5 text-[11px]" style={{ color: e.status === "WARNING" ? "var(--high)" : "var(--ok)" }}>{e.status}</td>
+                  <td className="border-b border-bdsoft py-2.5 text-[11px]" style={{ color: statusTone(e.status) }}>{e.status}</td>
                 </tr>
               ))}
             </tbody>

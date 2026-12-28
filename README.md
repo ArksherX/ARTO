@@ -70,9 +70,11 @@ If your platform uses `python` instead of `python3`, substitute accordingly.
 ./launch_suite.sh
 ```
 
-This starts all APIs + UIs on their dedicated ports.
+This starts the three APIs, the console, and the older per-tool dashboards.
 
-Default local ports:
+Open the console at **http://127.0.0.1:5173**. It needs Node 20 or newer and is installed on the first run; without Node, everything else still starts. The local console signs in with the keys from your environment, so it only listens on this computer. Set `SUITE_CONSOLE=false` to leave it out.
+
+Other local ports:
 - Tessera UI: **8501** | API: **8001**
 - Vestigia UI: **8502** | API: **8002**
 - VerityFlux UI: **8503** | API: **8003**

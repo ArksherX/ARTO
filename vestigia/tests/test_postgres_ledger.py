@@ -206,3 +206,14 @@ def test_without_strict_mode_it_still_falls_back(monkeypatch, tmp_path):
         fallback_ledger_path=str(tmp_path / "ledger.json"),
     )
     assert not led.is_postgres
+
+
+def test_routine_requests_can_be_left_out():
+    ledger = _ledger()
+    ledger.append_event("support-agent", "TOOL_CALL", "BLOCKED", {"summary": "call blocked"})
+    ledger.append_event("api_server", "API_REQUEST", "WARNING", {"summary": "GET /missing"})
+    for _ in range(5):
+        ledger.append_event("api_server", "API_REQUEST", "SUCCESS", {"summary": "GET /health"})
+    assert len(ledger.query_events(limit=100)) >= 7
+    shown = ledger.query_events(limit=2, hide_routine_requests=True)
+    assert [(e.actor_id, e.status) for e in shown] == [("api_server", "WARNING"), ("support-agent", "BLOCKED")]

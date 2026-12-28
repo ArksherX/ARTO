@@ -923,14 +923,21 @@ class VestigiaLedger:
         min_status: Optional[EventStatus] = None,
         start_date: Optional[datetime] = None,
         end_date: Optional[datetime] = None,
-        limit: int = 100
+        limit: int = 100,
+        hide_routine_requests: bool = False,
     ) -> List[VestigiaEvent]:
-        """Advanced querying"""
+        """Advanced querying. hide_routine_requests leaves out the server's own log of successful API calls."""
         with self._lock:
             trail = self._load_ledger()
         
         filtered = trail
-        
+
+        if hide_routine_requests:
+            filtered = [
+                e for e in filtered
+                if not (e['actor_id'] == 'api_server' and e['action_type'] == 'API_REQUEST' and e['status'] == 'SUCCESS')
+            ]
+
         if tenant_id:
             filtered = [e for e in filtered if e.get('tenant_id') == tenant_id]
 

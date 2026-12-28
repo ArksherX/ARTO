@@ -26,6 +26,7 @@ export MLRT_INTEGRATION_ENABLED="${MLRT_INTEGRATION_ENABLED:-true}"
 export MLRT_VESTIGIA_INGEST_URL="${MLRT_VESTIGIA_INGEST_URL:-http://localhost:${VESTIGIA_PORT}/events}"
 export MLRT_VESTIGIA_API_KEY="${MLRT_VESTIGIA_API_KEY:-${VESTIGIA_API_KEY:-}}"
 export VERITYFLUX_POLICY_PATH="${VERITYFLUX_POLICY_PATH:-${ROOT_DIR}/verityflux-v2/config/policy.json}"
+export CONSOLE_PORT="${CONSOLE_PORT:-5173}"
 export VERITYFLUX_API_BASE="${VERITYFLUX_API_BASE:-http://localhost:${VERITYFLUX_PORT}}"
 
 if [[ "${STRICT_MODE,,}" == "true" || "${STRICT_MODE}" == "1" || "${STRICT_MODE,,}" == "yes" ]]; then
@@ -149,6 +150,24 @@ start_detached "Vestigia UI" "${VESTIGIA_DIR}" "${ROOT_DIR}/logs_vestigia_ui.log
 echo "Starting VerityFlux UI..."
 start_detached "VerityFlux UI" "${VERITYFLUX_DIR}" "${ROOT_DIR}/logs_verityflux_ui.log" "${RUN_DIR}/verityflux_ui.pid" "${VERITYFLUX_PYTHON}" -m streamlit run ui/streamlit/app.py --server.headless true --server.port 8503
 
+# The console needs Node 20 or newer. Without it the rest of the suite still starts.
+CONSOLE_DIR="${ROOT_DIR}/frontend"
+CONSOLE_NOTE=""
+if [[ "${SUITE_CONSOLE:-true}" != "true" ]]; then
+    CONSOLE_NOTE="not started (SUITE_CONSOLE=${SUITE_CONSOLE})"
+elif ! command -v node >/dev/null 2>&1 || [[ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]]; then
+    CONSOLE_NOTE="not started: install Node 20 or newer, then run this again"
+elif [[ ! -f "${CONSOLE_DIR}/node_modules/vite/bin/vite.js" ]]; then
+    echo "Installing the console (first run only)..."
+    if command -v pnpm >/dev/null 2>&1; then PNPM=(pnpm); else PNPM=(npx --yes pnpm@9); fi
+    (cd "${CONSOLE_DIR}" && "${PNPM[@]}" install --frozen-lockfile) > "${ROOT_DIR}/logs_console.log" 2>&1 \
+        || CONSOLE_NOTE="not started: installing it failed, see logs_console.log"
+fi
+if [[ -z "${CONSOLE_NOTE}" ]]; then
+    echo "Starting console..."
+    start_detached "Console" "${CONSOLE_DIR}" "${ROOT_DIR}/logs_console.log" "${RUN_DIR}/console.pid" node node_modules/vite/bin/vite.js --host 127.0.0.1 --port "${CONSOLE_PORT}" --strictPort
+fi
+
 echo "Waiting for services..."
 wait_for_port "${TESSERA_PORT}" "Tessera API listening on ${TESSERA_PORT}" || exit 1
 wait_for_port "${VESTIGIA_PORT}" "Vestigia API listening on ${VESTIGIA_PORT}" || exit 1
@@ -157,7 +176,16 @@ wait_for_port 8501 "Tessera UI listening on 8501" || exit 1
 wait_for_port 8502 "Vestigia UI listening on 8502" || exit 1
 wait_for_port 8503 "VerityFlux UI listening on 8503" || exit 1
 
+if [[ -z "${CONSOLE_NOTE}" ]]; then
+    wait_for_port "${CONSOLE_PORT}" "Console listening on ${CONSOLE_PORT}" || CONSOLE_NOTE="did not start, see logs_console.log"
+fi
+
 echo "------------------------------------------------"
+if [[ -z "${CONSOLE_NOTE}" ]]; then
+    echo "✅ Console:       http://127.0.0.1:${CONSOLE_PORT}"
+else
+    echo "⚠️  Console:       ${CONSOLE_NOTE}"
+fi
 echo "✅ Tessera UI:    http://localhost:8501"
 echo "✅ Vestigia UI:   http://localhost:8502"
 echo "✅ VerityFlux UI: http://localhost:8503"
