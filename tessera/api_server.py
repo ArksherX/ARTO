@@ -1733,6 +1733,23 @@ def access_validate(req: AccessValidate, request: Request):
             "action_hash": action_hash,
         }
 
+    refusal = gatekeeper.stopped(token_payload)
+    if refusal:
+        _record_denial(req.agent_id)
+        return {
+            "decision": "deny_identity",
+            "tessera_decision": refusal.decision.value,
+            "tessera_reason": refusal.reason,
+            "verityflux_risk": 0.0,
+            "verityflux_reason": refusal.reason,
+            "risk_breakdown": None,
+            "agent_id": req.agent_id,
+            "tool": req.tool,
+            "signature_valid": False,
+            "signature_key_id": None,
+            "action_hash": action_hash,
+        }
+
     token_role = token_payload.get("role")
     if req.role and token_role and req.role != token_role:
         _record_denial(req.agent_id)
@@ -1852,6 +1869,9 @@ def delegate_token(req: DelegateRequest):
         parent_payload = token_gen.validate_token(req.parent_token)
         if not parent_payload:
             raise HTTPException(401, "Invalid parent token")
+        refusal = gatekeeper.stopped(parent_payload)
+        if refusal:
+            raise HTTPException(403, refusal.reason)
 
         parent_id = parent_payload.get("sub")
         if parent_id:

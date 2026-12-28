@@ -224,10 +224,11 @@ class SSOMiddleware(BaseHTTPMiddleware):
                     raise HTTPException(403, "Tenant mismatch")
             else:
                 raise HTTPException(503, "SSO not configured")
-        except HTTPException:
-            raise
+        except HTTPException as e:
+            # Raised in middleware, it would reach the caller as a 500: FastAPI only handles it inside routes
+            return JSONResponse(status_code=e.status_code, content={"detail": e.detail})
         except Exception as e:
-            raise HTTPException(401, f"SSO validation failed: {e}")
+            return JSONResponse(status_code=401, content={"detail": f"SSO validation failed: {e}"})
 
         return await call_next(request)
 

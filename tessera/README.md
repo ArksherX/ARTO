@@ -134,6 +134,7 @@ cat data/tessera_registry.json
 
 **Create test file**:
 ```bash
+export TESSERA_SEED_DEMO_AGENT=true   # adds the example agent these tests use
 cat > tests/test_integration.py << 'EOF'
 """Integration tests for Tessera + VerityFlux"""
 import pytest

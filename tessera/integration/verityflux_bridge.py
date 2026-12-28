@@ -323,6 +323,7 @@ if __name__ == "__main__":
     from tessera.token_generator import TokenGenerator
     from tessera.revocation import RevocationList
     
+    os.environ.setdefault("TESSERA_SEED_DEMO_AGENT", "true")  # the example agent this demo uses
     registry = TesseraRegistry()
     token_gen = TokenGenerator(registry)
     revocation_list = RevocationList()

@@ -110,7 +110,13 @@ class TesseraRegistry:
 
     @staticmethod
     def _default_entries() -> Dict[str, Any]:
-        """Seed used when the store is empty, whichever backend is in use."""
+        """Seed used when the store is empty, whichever backend is in use.
+
+        Nothing by default: a new registry must hold only agents its owner registered. The scripted demos set
+        TESSERA_SEED_DEMO_AGENT=true to get the example agent they use.
+        """
+        if os.getenv("TESSERA_SEED_DEMO_AGENT", "false").lower() not in ("1", "true", "yes"):
+            return {}
         return {
             "agent_financial_bot_01": {
                 "agent_id": "agent_financial_bot_01",
@@ -214,9 +220,7 @@ class TesseraRegistry:
                 store_private=store_private,
             )
             # Re-activate if it was blacklisted
-            if existing.status == "blacklisted":
-                existing.status = "active"
-                existing.status_reason = "Re-registered"
+            # Registering again never lifts a suspension or a blacklisting; only update_agent_status does.
             self._save_registry()
             return existing
 

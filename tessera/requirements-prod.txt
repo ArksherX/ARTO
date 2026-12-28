@@ -1,27 +1,27 @@
 # Tessera Production API — slim deps (no dashboard/dev tools)
 
 # --- API Framework ---
-fastapi==0.109.0
-uvicorn[standard]==0.27.0
-pydantic==2.5.3
-python-multipart==0.0.9
+fastapi==0.169.1
+uvicorn[standard]==0.58.0
+pydantic==2.14.4
+python-multipart==0.0.37
 
 # --- Auth ---
-pyjwt==2.8.0
-cryptography==42.0.5
+pyjwt==2.15.1
+cryptography==51.0.1
 ldap3==2.9.1
 python3-saml==1.16.0
 
 # --- Database ---
-psycopg2-binary==2.9.9
+psycopg2-binary==2.9.13
 
 # --- Caching ---
-redis==5.0.1
+redis==8.2.1
 
 # --- HTTP client ---
-requests==2.31.0
+requests==2.34.2
 
 # --- Runtime ---
-python-dotenv==1.0.0
-prometheus-client==0.20.0
-psutil>=5.9.0
+python-dotenv==1.2.5
+prometheus-client==0.27.0
+psutil==7.2.2
