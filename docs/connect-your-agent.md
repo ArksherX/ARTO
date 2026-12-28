@@ -1,0 +1,93 @@
+# Connect your agent
+
+One name ties an agent together across the suite. Use the same name in Tessera and in the VerityFlux SDK.
+
+## 1. Register it in Tessera
+
+In the console, open **Tessera, Agent Registry** and register the agent with its owner and the tools it may use. Anything not listed is refused.
+
+## 2. Put VerityFlux in front of its tools
+
+```python
+from sdk.python.verityflux_sdk import VerityFluxClient
+
+client = VerityFluxClient(
+    base_url="http://localhost:8003",
+    api_key="...",
+    agent_name="support-agent",   # the name you registered
+    session_id="ticket-1042",     # one per job; needed to follow secret data between calls
+)
+```
+
+Then wrap the tools for the framework you use.
+
+**LangChain and LangGraph**
+
+```python
+from sdk.integrations import wrap_tools_with_security
+
+tools = wrap_tools_with_security([read_file, send_email], client, require_approval_for=["send_email"])
+agent = create_agent(model, tools)
+```
+
+**AutoGen (AgentChat) and AG2**
+
+```python
+from sdk.integrations import secure_functions
+
+tools = secure_functions([read_file, send_email], client, require_approval_for=["send_email"])
+agent = AssistantAgent("support", model_client=model, tools=tools)
+```
+
+**CrewAI**
+
+```python
+from sdk.integrations import secure_tools
+
+agent = Agent(role="Support", goal="...", backstory="...", tools=secure_tools([read_file, send_email], client))
+```
+
+**TypeScript**
+
+```typescript
+const client = new VerityFluxClient({ baseUrl: 'http://localhost:8003', apiKey: '...', agentName: 'support-agent', sessionId: 'ticket-1042' });
+const sendEmail = client.wrapFunction(rawSendEmail, 'send_email', { requireApproval: true });
+```
+
+**Anything else in Python**
+
+```python
+from sdk.integrations import secure_function
+
+@secure_function(client=client)
+def send_email(to: str, body: str) -> str: ...
+```
+
+## What happens on each call
+
+1. VerityFlux gets the tool name and the full arguments, and answers allow, block, or ask a person.
+2. If a person is needed, the call waits in **Approvals** in the console.
+3. The tool runs only after a yes. A block, a denial, no answer in time, or VerityFlux being unreachable all mean it does not run.
+4. The result is reported back, so a secret it returned is recognised if a later call tries to send it out.
+
+Only wrapped tools are checked. A tool you give the agent without wrapping it is not protected.
+
+### Tell VerityFlux which tools send data out
+
+The check for secrets leaving works on tools it knows send data out, by name: `http_post`, `http_request`, `send_email`, `webhook`, `upload_file`, `slack_send` and a few more. **If yours have other names, list them,** or a secret sent through them is not caught:
+
+```bash
+VERITYFLUX_TAINT_EXTRA_SINK_TOOLS=notify_customer,post_to_crm
+```
+
+It recognises common key formats and values labelled as secrets (`password=...`) in any tool result, and secret-looking values in files such as `.env`. A secret with no label in an ordinary file is not recognised, nor is one split over several messages.
+
+### Limits
+
+One API key may make 1,200 checks a minute (`RATE_LIMIT_RUNTIME_PER_MINUTE`). A tool call uses two. Over the limit, tools do not run.
+
+## Stopping an agent
+
+**Vestigia, Stop an agent** suspends the agent in Tessera and quarantines it in VerityFlux. Tokens it already holds stop working at their next check, its sub-agents' delegated tokens stop too, and its tool calls are blocked. Registering again does not undo it; only **Restore** does.
+
+Quarantine works in every enforcement mode. Other blocks need `VERITYFLUX_ENFORCEMENT_MODE=enforce`.

@@ -317,6 +317,7 @@ python ops/sync_shared.py --check
 - `ops/` — AIVSS tools + hardening playbook
 - `shared/` — shared Streamlit theme tokens for the three UIs
 - `scripts/reset_demo_state.sh` — archive-first local demo reset
+- `docs/connect-your-agent.md`: connect a LangChain, AutoGen, AG2, CrewAI or plain Python agent
 - `integration_contract.md` — contract schema
 - `USE_CASE_GUIDE.md` — operator workflows and component usage patterns
 
