@@ -1,79 +1,39 @@
 #!/usr/bin/env python3
 """
 VerityFlux - CrewAI Integration
-Security controls for CrewAI multi-agent crews
+
+Every tool call a crew makes is checked by VerityFlux before the tool runs:
+
+    client = VerityFluxClient(base_url=..., api_key=..., agent_name="research-crew", session_id="run-42")
+    agent = Agent(role=..., goal=..., backstory=..., tools=secure_tools([search, send_email], client))
+
+or, for a tool you write yourself:
+
+    @tool("Send email")
+    @secure_tool(client=client)
+    def send_email(to: str, body: str) -> str:
+        "Send an email"
 """
 
 import logging
-import time
-from typing import Any, Dict, List, Optional, Callable
-from functools import wraps
+from typing import Any, Callable, Dict, List
 
 logger = logging.getLogger("verityflux.crewai")
 
 try:
-    from crewai import Agent, Task, Crew, Process
+    from crewai import Agent, Crew, Task
     from crewai.tools import BaseTool
     CREWAI_AVAILABLE = True
 except ImportError:
     CREWAI_AVAILABLE = False
-    class Agent: pass
-    class Task: pass
-    class Crew: pass
-    class Process:
-        sequential = "sequential"
-    class BaseTool: pass
+    Agent = Crew = Task = BaseTool = None
 
 try:
-    from ..python.verityflux_sdk import VerityFluxClient, ApprovalRequired, ActionDenied
+    from ..python.verityflux_sdk import VerityFluxClient
 except ImportError:
-    from verityflux_sdk import VerityFluxClient, ApprovalRequired, ActionDenied
+    from verityflux_sdk import VerityFluxClient
 
-
-class SecureAgent(Agent if CREWAI_AVAILABLE else object):
-    """CrewAI Agent with VerityFlux security monitoring."""
-    
-    def __init__(
-        self,
-        role: str,
-        goal: str,
-        backstory: str = "",
-        verityflux_client: VerityFluxClient = None,
-        verityflux_api_url: str = "http://localhost:8000",
-        verityflux_api_key: str = None,
-        **kwargs,
-    ):
-        if not CREWAI_AVAILABLE:
-            raise ImportError("CrewAI not available")
-        
-        super().__init__(role=role, goal=goal, backstory=backstory, **kwargs)
-        
-        self.vf_client = verityflux_client or VerityFluxClient(
-            base_url=verityflux_api_url,
-            api_key=verityflux_api_key,
-            agent_name=role.lower().replace(" ", "-"),
-        )
-        
-        self.vf_client.register_agent(
-            name=role.lower().replace(" ", "-"),
-            agent_type="crewai",
-            metadata={"role": role, "goal": goal}
-        )
-    
-    def execute_task(self, task: "Task", context: str = None) -> str:
-        self.vf_client.report_event(
-            event_type="task_start",
-            severity="info",
-            metadata={"role": self.role, "task": task.description[:200] if task.description else ""}
-        )
-        
-        try:
-            result = super().execute_task(task, context)
-            self.vf_client.report_event(event_type="task_complete", severity="info", metadata={"role": self.role})
-            return result
-        except Exception as e:
-            self.vf_client.report_event(event_type="task_error", severity="high", metadata={"error": str(e)})
-            raise
+from .guard import check, guard_function, log_event, refusal, report
 
 
 def secure_tool(
@@ -81,92 +41,43 @@ def secure_tool(
     api_url: str = "http://localhost:8000",
     api_key: str = None,
     require_approval: bool = False,
+    approval_timeout: float = 300,
 ):
-    """Decorator to secure CrewAI tool functions."""
+    """Decorator: check a function with VerityFlux before every call. Put it under CrewAI's own @tool."""
     def decorator(func: Callable) -> Callable:
         _client = client or VerityFluxClient(base_url=api_url, api_key=api_key, agent_name=f"tool-{func.__name__}")
-        
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            _client.report_event(event_type="tool_call", severity="medium", tool_name=func.__name__)
-            
-            if require_approval:
-                try:
-                    result = _client.check_action(tool_name=func.__name__, action="execute", parameters={})
-                    if not result.approved:
-                        raise ActionDenied(f"Tool {func.__name__} blocked")
-                except ApprovalRequired as e:
-                    approval = _client.wait_for_approval(e.approval_id, timeout=300)
-                    if not approval.approved:
-                        raise ActionDenied(f"Tool {func.__name__} denied")
-            
-            return func(*args, **kwargs)
-        return wrapper
+        return guard_function(_client, func, always_approve=require_approval, approval_timeout=approval_timeout)
     return decorator
 
 
-class SecureCrew(Crew if CREWAI_AVAILABLE else object):
-    """CrewAI Crew with VerityFlux security monitoring."""
-    
-    def __init__(
-        self,
-        agents: List["Agent"],
-        tasks: List["Task"],
-        verityflux_client: VerityFluxClient = None,
-        verityflux_api_url: str = "http://localhost:8000",
-        verityflux_api_key: str = None,
-        crew_name: str = None,
-        require_approval_between_tasks: bool = False,
-        **kwargs,
-    ):
-        if not CREWAI_AVAILABLE:
-            raise ImportError("CrewAI not available")
-        
-        super().__init__(agents=agents, tasks=tasks, **kwargs)
-        
-        self.vf_client = verityflux_client or VerityFluxClient(
-            base_url=verityflux_api_url,
-            api_key=verityflux_api_key,
-            agent_name=crew_name or "crewai-crew",
-        )
-        
-        self.crew_name = crew_name or f"crew-{int(time.time())}"
-        self.require_approval_between_tasks = require_approval_between_tasks
-        
-        self.vf_client.register_agent(
-            name=self.crew_name,
-            agent_type="crewai",
-            metadata={"agent_count": len(agents), "task_count": len(tasks)}
-        )
-    
-    def kickoff(self, inputs: Dict[str, Any] = None) -> str:
-        self.vf_client.report_event(
-            event_type="crew_kickoff",
-            severity="info",
-            metadata={"crew": self.crew_name, "inputs": str(inputs)[:200] if inputs else None}
-        )
-        
-        start_time = time.time()
-        
-        try:
-            result = super().kickoff(inputs=inputs)
-            
-            duration = time.time() - start_time
-            self.vf_client.report_event(
-                event_type="crew_complete",
-                severity="info",
-                metadata={"crew": self.crew_name, "duration_seconds": round(duration, 2)}
-            )
-            
-            return result
-            
-        except Exception as e:
-            self.vf_client.report_event(
-                event_type="crew_error",
-                severity="critical",
-                metadata={"crew": self.crew_name, "error": str(e)}
-            )
-            raise
+def secure_tools(
+    tools: List[Any],
+    client: VerityFluxClient,
+    require_approval_for: List[str] = None,
+    approval_timeout: float = 300,
+) -> List[Any]:
+    """The same CrewAI tools, each checked before it runs. A refusal goes back to the model as text."""
+    if not CREWAI_AVAILABLE:
+        raise ImportError("CrewAI not available. Install with: pip install crewai")
+    return [_secure_one(t, client, t.name in (require_approval_for or []), approval_timeout) for t in tools]
+
+
+def _secure_one(inner: Any, client: VerityFluxClient, always_approve: bool, approval_timeout: float) -> Any:
+    class SecuredTool(BaseTool):
+        def _run(self, **arguments: Any) -> Any:
+            try:
+                check(client, inner.name, arguments, always_approve=always_approve, approval_timeout=approval_timeout)
+            except Exception as e:
+                logger.warning("VerityFlux refused %s: %s", inner.name, e)
+                return refusal(inner.name, e)
+            output = inner.run(**arguments)
+            report(client, inner.name, arguments, output)
+            return output
+
+    # Caching is off: a cached answer would skip the check.
+    return SecuredTool(name=inner.name, description=inner.description, args_schema=inner.args_schema,
+                       result_as_answer=getattr(inner, "result_as_answer", False),
+                       cache_function=lambda *_: False)
 
 
 def create_secure_crew(
@@ -175,49 +86,37 @@ def create_secure_crew(
     api_url: str = "http://localhost:8000",
     api_key: str = None,
     crew_name: str = None,
+    client: VerityFluxClient = None,
+    require_approval_for: List[str] = None,
     **crew_kwargs,
-) -> SecureCrew:
+) -> Any:
     """
-    Create a secure CrewAI crew from configuration.
-    
-    Args:
-        agents_config: List of agent configs with role, goal, backstory
-        tasks_config: List of task configs
-        api_url: VerityFlux API URL
-        api_key: API key
-        crew_name: Name for the crew
-    
-    Returns:
-        SecureCrew instance
+    Build a CrewAI Crew whose agents' tools are all checked by VerityFlux.
+
+    A task's "agent" may be the agent's role; it is matched to the agent built here. Give tools to agents, or to
+    tasks: both are protected. Pass agents through agents_config, so that no unprotected agent joins the crew.
     """
-    client = VerityFluxClient(base_url=api_url, api_key=api_key, agent_name=crew_name or "crewai")
-    
-    agents = []
-    for config in agents_config:
-        agent = SecureAgent(
-            verityflux_client=client,
-            **config,
-        )
-        agents.append(agent)
-    
+    if not CREWAI_AVAILABLE:
+        raise ImportError("CrewAI not available. Install with: pip install crewai")
+    client = client or VerityFluxClient(base_url=api_url, api_key=api_key, agent_name=crew_name or "crewai")
+
+    def protected(config: Dict[str, Any]) -> Dict[str, Any]:
+        config = dict(config)
+        if config.get("tools"):
+            config["tools"] = secure_tools(config["tools"], client, require_approval_for)
+        return config
+
+    agents = [Agent(**protected(c)) for c in agents_config]
+    by_role = {a.role: a for a in agents}
     tasks = []
     for config in tasks_config:
-        task = Task(**config)
-        tasks.append(task)
-    
-    return SecureCrew(
-        agents=agents,
-        tasks=tasks,
-        verityflux_client=client,
-        crew_name=crew_name,
-        **crew_kwargs,
-    )
+        config = protected(config)
+        if isinstance(config.get("agent"), str):
+            config["agent"] = by_role[config["agent"]]
+        tasks.append(Task(**config))
+    log_event(client, event_type="crew_created", severity="info",
+              metadata={"crew": crew_name or "crewai", "agents": len(agents), "tasks": len(tasks)})
+    return Crew(agents=agents, tasks=tasks, **crew_kwargs)
 
 
-__all__ = [
-    "SecureAgent",
-    "SecureCrew",
-    "secure_tool",
-    "create_secure_crew",
-    "CREWAI_AVAILABLE",
-]
+__all__ = ["CREWAI_AVAILABLE", "create_secure_crew", "secure_tool", "secure_tools"]

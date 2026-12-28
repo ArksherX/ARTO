@@ -9,6 +9,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import os
+
+os.environ.setdefault("TESSERA_SEED_DEMO_AGENT", "true")  # the example agent this demo uses
 from dotenv import load_dotenv
 load_dotenv()
 

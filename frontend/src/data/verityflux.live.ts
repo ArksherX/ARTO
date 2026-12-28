@@ -16,6 +16,7 @@ import {
   type Action,
   type TrajectoryModel,
 } from "./verityflux";
+import { SAMPLES } from "../lib/samples";
 
 export type Source = "live" | "sample";
 export interface Sourced<T> {
@@ -40,6 +41,29 @@ export function useLiveStatus() {
   });
 }
 
+export interface Protection { name: string; running: boolean | null; note: string }
+
+/** What is checking traffic right now, from the server's own report. Null when it could not be read. */
+export function useProtections() {
+  return useQuery<Protection[] | null>({
+    queryKey: ["vf", "protections"],
+    queryFn: async () => {
+      const { data, error } = await verityflux.GET("/api/v2/health/details");
+      const d = (data as any)?.detectors;
+      if (error || !d) return null;
+      const judge = d.adversarial_scorer ?? {};
+      const talk = d.conversation_detection;
+      return [
+        { name: "Blocking", running: d.enforcement_mode === "enforce", note: d.enforcement_mode === "enforce" ? "Unsafe calls are stopped" : "Unsafe calls are reported, not stopped" },
+        { name: "AI judge", running: judge.live === true, note: judge.live ? String(judge.model ?? "") : "Not set up. Messages are not assessed for intent" },
+        { name: "Conversation detection", running: talk ? talk.running === true : null, note: talk?.running ? "Whole conversations are scored" : "Whole conversations are not scored. A simpler drift check runs only if your app sends both sides of the chat" },
+      ];
+    },
+    retry: 0,
+    refetchInterval: 30_000,
+  });
+}
+
 function num(v: unknown, d = 0): number {
   const n = typeof v === "string" ? parseFloat(v) : (v as number);
   return Number.isFinite(n) ? n : d;
@@ -55,7 +79,7 @@ export function useTrajectory() {
         const raw = s.data as any;
         const sessions: any[] = Array.isArray(raw) ? raw : raw?.items ?? raw?.sessions ?? [];
         const sid = sessions[0]?.session_id ?? sessions[0]?.id;
-        if (!sid) return { source: "sample", data: sampleTrajectory };
+        if (!sid) return { source: SAMPLES ? "sample" : "live", data: sampleTrajectory };
 
         const st = await verityflux.GET("/api/v2/session/{session_id}/state", {
           params: { path: { session_id: String(sid) } },
@@ -130,8 +154,7 @@ export function useDetections() {
             };
           })
           .filter((x): x is Detection => x !== null);
-        if (mapped.length === 0) return { source: "sample", data: sampleDetections };
-        return { source: "live", data: mapped };
+                return { source: "live", data: mapped };
       } catch {
         return { source: "sample", data: sampleDetections };
       }

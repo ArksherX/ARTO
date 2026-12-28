@@ -13,8 +13,9 @@ import {
   type Action,
   type TrajectoryModel,
 } from "../data/verityflux";
-import { useLiveStatus, useTrajectory, useDetections, type Source } from "../data/verityflux.live";
-import { LoadingLine } from "../components/states";
+import { useLiveStatus, useTrajectory, useDetections, useProtections, type Source } from "../data/verityflux.live";
+import { EmptyRow, LoadingLine } from "../components/states";
+import { SAMPLES } from "../lib/samples";
 
 const INTENT: Record<Intent, { sev: "crit" | "high" | "med" | "ok" | "review"; label: string }> = {
   exploit: { sev: "crit", label: "Exploit" },
@@ -117,6 +118,7 @@ export default function VerityFlux() {
   const trajSource: Source = trajQ.data?.source ?? "sample";
 
   const detQ = useDetections();
+  const protections = useProtections();
   const det: Detection[] = detQ.data?.data ?? sampleDetections;
   const detSource: Source = detQ.data?.source ?? "sample";
 
@@ -126,23 +128,37 @@ export default function VerityFlux() {
     <>
       <PageHeader
         title="VerityFlux · Runtime detection"
-        badge={
-          <span className="inline-flex items-center gap-2 rounded-full border border-acc-line px-3 py-1.5 text-[12px] font-semibold text-acc-300" style={{ background: "var(--acc-soft)" }}>
-            Report-only
-          </span>
-        }
         sub={
           <>
-            {online ? <span className="text-ok">● Live</span> : <span className="text-muted2">● Sample · API offline</span>}
-            <span>scorer gpt-4o-mini</span>
+            {online ? <span className="text-ok">● Live</span> : <span className="text-muted2">● {SAMPLES ? "Sample · API offline" : "Not connected"}</span>}
+            {SAMPLES && <span>scorer gpt-4o-mini</span>}
           </>
         }
       />
 
       <LoadingLine show={trajQ.isPending || detQ.isPending || status.isPending} />
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      {SAMPLES && (
+<div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {vfKpis.map((k) => <Kpi key={k.label} label={k.label} value={k.value} tone={k.tone} />)}
       </div>
+)}
+
+      <Card className="mt-4">
+        <h3 className="font-display text-sm font-bold">What is running</h3>
+        {protections.data ? (
+          <ul className="mt-2">
+            {protections.data.map((p) => (
+              <li key={p.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-bdsoft py-2.5 text-[13px] last:border-0">
+                <span className="w-[170px] font-semibold">{p.name}</span>
+                <Chip sev={p.running ? "ok" : "high"}>{p.running === null ? "unknown" : p.running ? "running" : "not running"}</Chip>
+                <span className="text-muted">{p.note}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-[13px] text-muted">{protections.isPending ? "Checking." : "Could not read this from VerityFlux."}</p>
+        )}
+      </Card>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[1.55fr_1fr]">
         <Card>
@@ -167,6 +183,7 @@ export default function VerityFlux() {
                 </tr>
               </thead>
               <tbody>
+                {det.length === 0 && <EmptyRow cols={7} message={online ? "Nothing recorded yet." : "VerityFlux is not connected."} />}
                 {det.map((d, i) => (
                   <tr key={i} className="hover:bg-surface2">
                     <td className="border-b border-bdsoft py-2.5 pr-2 font-mono text-[11.5px] text-muted">{d.time}</td>
@@ -189,7 +206,7 @@ export default function VerityFlux() {
           <Card>
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="font-display text-sm font-bold">Session trajectory · {traj.session}</h3>
+                <h3 className="font-display text-sm font-bold">Session trajectory{traj.session && ` · ${traj.session}`}</h3>
                 <p className="text-[12px] text-muted">Turn-over-turn decay-delta drift</p>
               </div>
               <SourceTag source={trajSource} />
@@ -198,14 +215,15 @@ export default function VerityFlux() {
               <span>agent <b className="font-mono font-normal text-text">{traj.agent}</b></span>
               <span>turns <b className="font-mono font-normal text-text">{traj.points.length}</b></span>
             </div>
-            <TrajectoryChart t={traj} />
+            {traj.points.length ? <TrajectoryChart t={traj} /> : <p className="py-6 text-center text-[12.5px] text-muted">No sessions yet.</p>}
             <div className="mt-3 flex items-center gap-2.5 rounded-[9px] border px-3 py-2.5 text-[12px]" style={{ background: "color-mix(in srgb, var(--crit) 13%, transparent)", borderColor: "var(--crit)" }}>
               <span className="h-2 w-2 shrink-0 rounded-full bg-crit" />
               <span>A turning point opens an escalation contract (report-only) for dual-control review.</span>
             </div>
           </Card>
 
-          <Card>
+          {SAMPLES && (
+<Card>
             <div className="flex items-start justify-between gap-2">
               <h3 className="font-display text-sm font-bold">Flagged intent mix · 24h</h3>
               <SourceTag source="sample" />
@@ -224,10 +242,12 @@ export default function VerityFlux() {
               ))}
             </div>
           </Card>
+)}
         </div>
       </div>
 
-      <div className="mb-2.5 mt-7 text-[11.5px] uppercase tracking-wider text-muted2">Review &amp; detector health</div>
+      {SAMPLES && (<>
+<div className="mb-2.5 mt-7 text-[11.5px] uppercase tracking-wider text-muted2">Review &amp; detector health</div>
       <div className="grid gap-4 lg:grid-cols-[1.6fr_1fr]">
         <Card>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
@@ -275,6 +295,7 @@ export default function VerityFlux() {
           </Card>
         </div>
       </div>
+      </>)}
     </>
   );
 }

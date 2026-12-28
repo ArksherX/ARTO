@@ -4,6 +4,8 @@ Vestigia API Server - FastAPI Event Ingestion
 Production-grade REST API for the Vestigia audit system.
 """
 
+import io
+import csv
 import os
 import sys
 import time
@@ -1092,6 +1094,46 @@ async def list_events(
     )
 
 
+# 3a. GET /events/export -- export events (CSV); must stay above /events/{event_id}, which would match it ----------------------------
+
+@app.get(
+    "/events/export",
+    response_class=PlainTextResponse,
+    summary="Export events as CSV",
+    dependencies=[Depends(_require_api_key), Depends(_require_permission("events:read")), Depends(_rate_limit)],
+)
+async def export_events(
+    request: Request,
+    limit: int = Query(1000, ge=1, le=100000),
+    approver_1: Optional[str] = Header(None, alias="X-Approver-1"),
+    approver_2: Optional[str] = Header(None, alias="X-Approver-2"),
+):
+    if limit > 10000:
+        if not approver_1 or not approver_2 or approver_1 == approver_2:
+            raise HTTPException(status_code=403, detail="Two-person approval required for large exports")
+
+    ledger = _get_ledger()
+    tenant_id = getattr(request.state, "tenant_id", None) if MULTI_TENANT else None
+    events = ledger.query_events(tenant_id=tenant_id, limit=limit)
+    rows = [e.to_dict() for e in events]
+
+    # log access
+    _log_access(
+        request=request,
+        query_text=f"GET /events/export limit={limit}",
+        rows_accessed=len(rows),
+    )
+
+    # CSV export
+    if not rows:
+        return ""
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=list(dict.fromkeys(k for row in rows for k in row)), restval="")
+    writer.writeheader()
+    writer.writerows(rows)
+    return out.getvalue()
+
+
 # 3. GET /events/{event_id} -- get single event -----------------------------
 
 @app.get(
@@ -1141,46 +1183,6 @@ async def get_event(event_id: str, request: Request):
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"Event '{event_id}' not found",
     )
-
-
-# 3b. GET /events/export -- export events (CSV) ----------------------------
-
-@app.get(
-    "/events/export",
-    response_class=PlainTextResponse,
-    summary="Export events as CSV",
-    dependencies=[Depends(_require_api_key), Depends(_require_permission("events:read")), Depends(_rate_limit)],
-)
-async def export_events(
-    request: Request,
-    limit: int = Query(1000, ge=1, le=100000),
-    approver_1: Optional[str] = Header(None, alias="X-Approver-1"),
-    approver_2: Optional[str] = Header(None, alias="X-Approver-2"),
-):
-    if limit > 10000:
-        if not approver_1 or not approver_2 or approver_1 == approver_2:
-            raise HTTPException(status_code=403, detail="Two-person approval required for large exports")
-
-    ledger = _get_ledger()
-    tenant_id = getattr(request.state, "tenant_id", None) if MULTI_TENANT else None
-    events = ledger.query_events(tenant_id=tenant_id, limit=limit)
-    rows = [e.to_dict() for e in events]
-
-    # log access
-    _log_access(
-        request=request,
-        query_text=f"GET /events/export limit={limit}",
-        rows_accessed=len(rows),
-    )
-
-    # CSV export
-    if not rows:
-        return ""
-    headers = list(rows[0].keys())
-    lines = [",".join(headers)]
-    for row in rows:
-        lines.append(",".join(str(row.get(h, "")).replace(",", " ") for h in headers))
-    return "\n".join(lines)
 
 
 # 4. POST /events/batch -- batch ingest -------------------------------------

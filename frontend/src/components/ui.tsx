@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { SAMPLES } from "../lib/samples";
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
@@ -73,12 +74,13 @@ export function SourceTag({ source }: { source: "live" | "sample" }) {
       className="rounded border px-1.5 py-0.5 text-[9.5px] uppercase tracking-wide"
       style={{ color: live ? "var(--ok)" : "var(--muted-2)", borderColor: live ? "var(--ok)" : "var(--border)" }}
     >
-      {live ? "live" : "sample"}
+      {live ? "live" : SAMPLES ? "sample" : "not connected"}
     </span>
   );
 }
 
 export function SampleBadge() {
+  if (!SAMPLES) return null;
   return (
     <span className="rounded-md border border-dashed border-bd px-2 py-[3px] text-[11px] uppercase tracking-wider text-muted2">
       Sample data

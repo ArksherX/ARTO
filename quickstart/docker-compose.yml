@@ -4,8 +4,8 @@
 #       --abort-on-container-exit --exit-code-from demo
 #
 # Brings up VerityFlux (keyless local mode) and runs a crescendo attack against
-# a sample agent, showing VerityFlux block a multi-turn hijack that per-request
-# monitoring misses. Nothing to configure.
+# a sample agent, showing VerityFlux block the plan that turns unsafe. Nothing
+# to configure.
 services:
 
   verityflux:

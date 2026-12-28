@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { tessera, vestigia, verityflux } from "../lib/api";
 import { overviewKpis as sampleKpis, pillars as samplePillars } from "./sample";
 import type { Sourced } from "./verityflux.live";
+import { SAMPLES } from "../lib/samples";
 
 type Sev = "ok" | "high" | "crit" | "med" | "low" | "review";
 export interface OverviewModel {
@@ -19,7 +20,9 @@ export interface OverviewModel {
   }[];
 }
 
-const SAMPLE: OverviewModel = {
+const SAMPLE: OverviewModel = !SAMPLES ? {
+  posture: { title: "Not connected", detail: "No ARTO service answered, so nothing here has been checked.", tone: "high" }, kpis: [], pillars: [],
+} : {
   posture: { title: "Attention needed", detail: "2 escalations open · 1 critical", tone: "high" },
   kpis: sampleKpis,
   pillars: samplePillars,
@@ -66,17 +69,23 @@ export function useOverview() {
       const vfOpen = num(vfe?.escalated, 0);
       const sessions = Array.isArray(vsess) ? vsess.length : num(vsess?.total, NaN);
 
+      // A tool that did not answer is a problem to look at, never "all clear".
+      const missing = [
+        !th && !teff ? "Tessera" : "", !vh ? "Vestigia" : "", !vfe && !vsess ? "VerityFlux" : "",
+      ].filter(Boolean);
       const issues =
         (ledgerValid === false ? 1 : 0) + (denied > 0 ? 1 : 0) + (vfOpen > 0 ? 1 : 0);
       const integrityVal = ledgerValid === undefined ? "—" : ledgerValid ? "Verified" : "Attention";
 
       const model: OverviewModel = {
-        posture: issues
+        posture: missing.length
+          ? { title: "Not fully checked", detail: `No answer from ${missing.join(", ")}`, tone: ledgerValid === false ? "crit" : "high" }
+          : issues
           ? { title: "Attention needed", detail: `${issues} item${issues > 1 ? "s" : ""} need review`, tone: ledgerValid === false ? "crit" : "high" }
           : { title: "All clear", detail: "no open items", tone: "ok" },
         kpis: [
           { label: "Agents governed", value: Number.isNaN(agents) ? "—" : agents.toLocaleString(), meta: "Tessera" },
-          { label: "Ledger integrity", value: integrityVal, meta: Number.isNaN(events) ? "Vestigia" : `${events.toLocaleString()} events`, tone: ledgerValid === false ? "var(--crit)" : "var(--ok)" },
+          { label: "Ledger integrity", value: integrityVal, meta: Number.isNaN(events) ? "Vestigia" : `${events.toLocaleString()} events`, tone: ledgerValid === undefined ? undefined : ledgerValid ? "var(--ok)" : "var(--crit)" },
           { label: "Detections · 24h", value: Number.isNaN(vfDecisions) ? "—" : String(vfDecisions), meta: `${vfOpen} open`, tone: vfOpen > 0 ? "var(--crit)" : undefined },
         ],
         pillars: [
@@ -84,28 +93,28 @@ export function useOverview() {
             key: "tessera", name: "Tessera", role: "Identity & delegation",
             stats: [
               { v: Number.isNaN(agents) ? "—" : String(agents), k: "agents" },
-              { v: String(denied), k: "scope denials", tone: denied > 0 ? "var(--high)" : undefined },
+              { v: teff ? String(denied) : "—", k: "scope denials", tone: denied > 0 ? "var(--high)" : undefined },
             ],
-            sev: denied > 0 ? "high" : "ok",
-            sevLabel: denied > 0 ? `${denied} denied · 24h` : "No denials",
+            sev: !teff || denied > 0 ? "high" : "ok",
+            sevLabel: !teff ? "No answer" : denied > 0 ? `${denied} denied` : "No denials",
           },
           {
             key: "vestigia", name: "Vestigia", role: "Audit ledger",
             stats: [
-              { v: integrityVal, k: "integrity", tone: ledgerValid === false ? "var(--crit)" : "var(--ok)" },
+              { v: integrityVal, k: "integrity", tone: ledgerValid === undefined ? undefined : ledgerValid ? "var(--ok)" : "var(--crit)" },
               { v: Number.isNaN(events) ? "—" : events.toLocaleString(), k: "events" },
             ],
-            sev: ledgerValid === false ? "crit" : "ok",
-            sevLabel: ledgerValid === false ? "Integrity check failed" : "All sealed",
+            sev: ledgerValid === false ? "crit" : ledgerValid ? "ok" : "high",
+            sevLabel: ledgerValid === false ? "Integrity check failed" : ledgerValid ? "Record verified" : "Not checked",
           },
           {
             key: "verityflux", name: "VerityFlux", role: "Runtime detection",
             stats: [
               { v: Number.isNaN(sessions) ? "—" : String(sessions), k: "sessions" },
-              { v: String(vfOpen), k: "open", tone: vfOpen > 0 ? "var(--crit)" : undefined },
+              { v: vfe ? String(vfOpen) : "—", k: "open", tone: vfOpen > 0 ? "var(--crit)" : undefined },
             ],
-            sev: vfOpen > 0 ? "crit" : "ok",
-            sevLabel: vfOpen > 0 ? `${vfOpen} escalated` : "Nominal",
+            sev: vfOpen > 0 ? "crit" : vfe ? "ok" : "high",
+            sevLabel: vfOpen > 0 ? `${vfOpen} escalated` : vfe ? "Nothing escalated" : "No answer",
           },
         ],
       };

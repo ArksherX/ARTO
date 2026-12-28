@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { vestigia } from "../lib/api";
 import { sampleVestigia, type LedgerEvent } from "./vestigia";
 import type { Sourced } from "./verityflux.live";
+import { SAMPLES } from "../lib/samples";
 
 const t = (iso: unknown) => (typeof iso === "string" && iso.length >= 19 ? iso.slice(11, 19) : String(iso ?? ""));
 const short = (h: unknown) => {
@@ -27,7 +28,7 @@ export function useVestigiaEvents(limit = 25) {
           prev: short(e?.previous_hash),
           status: String(e?.status ?? ""),
         }));
-        return rows.length ? { source: "live", data: rows } : { source: "sample", data: sampleVestigia.events };
+        return { source: "live", data: rows };
       } catch {
         return { source: "sample", data: sampleVestigia.events };
       }
@@ -37,7 +38,7 @@ export function useVestigiaEvents(limit = 25) {
 }
 
 export interface Playbook { name: string; description: string; trigger: string; steps: string[] }
-const samplePlaybooks: Playbook[] = [
+const samplePlaybooks: Playbook[] = !SAMPLES ? [] : [
   { name: "Credential exfiltration", description: "Response to suspected secret leakage", trigger: "detection.blocked (exfil)", steps: ["Quarantine agent", "Revoke tokens", "Notify on-call", "Open incident"] },
 ];
 
@@ -54,7 +55,7 @@ export function usePlaybooks() {
           trigger: String(p?.trigger ?? ""),
           steps: Array.isArray(p?.steps) ? p.steps.map(String) : [],
         }));
-        return rows.length ? { source: "live", data: rows } : { source: "sample", data: samplePlaybooks };
+        return { source: "live", data: rows };
       } catch {
         return { source: "sample", data: samplePlaybooks };
       }

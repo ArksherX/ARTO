@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { vestigia } from "../lib/api";
 import type { Sourced } from "./verityflux.live";
+import { SAMPLES } from "../lib/samples";
 
 export interface StatBucket { k: string; n: number }
 export interface StatsModel {
@@ -11,7 +12,7 @@ export interface StatsModel {
   actions: StatBucket[];
 }
 
-const sampleStats: StatsModel = {
+const sampleStats: StatsModel = !SAMPLES ? { totalEvents: NaN, firstEntry: "", lastEntry: "", status: [], actions: [] } : {
   totalEvents: 8214,
   firstEntry: "2026-06-29T09:49:13Z",
   lastEntry: "2026-10-06T08:14:13Z",

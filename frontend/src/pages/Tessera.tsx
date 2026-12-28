@@ -1,7 +1,8 @@
 import { Card, Chip, Kpi, PageHeader, SourceTag } from "../components/ui";
 import { useTessera } from "../data/tessera.live";
 import { sampleTessera, sampleChain, sampleApprovals, samplePosture } from "../data/tessera";
-import { LoadingLine } from "../components/states";
+import { EmptyRow, LoadingLine } from "../components/states";
+import { SAMPLES } from "../lib/samples";
 
 const SEV: Record<string, string> = { crit: "var(--crit)", high: "var(--high)", med: "var(--med)" };
 
@@ -14,20 +15,20 @@ export default function Tessera() {
     <>
       <PageHeader
         title="Tessera · Identity & delegation"
-        badge={<span className="inline-flex items-center gap-2 rounded-full border border-ok px-3 py-1.5 text-[12.5px] font-semibold text-ok" style={{ background: "color-mix(in srgb, var(--ok) 13%, transparent)" }}>Scope enforcement on</span>}
-        sub={<><span>registration auth required</span><SourceTag source={source} /></>}
+        sub={<><SourceTag source={source} /></>}
       />
 
       <LoadingLine show={q.isPending} />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Kpi label="Agents governed" value={Number.isNaN(m.agents) ? "—" : m.agents.toLocaleString()} />
         <Kpi label="Active delegations" value={Number.isNaN(m.delegations) ? "—" : m.delegations.toLocaleString()} />
-        <Kpi label="Scope denials · 24h" value={String(m.denied)} tone={m.denied > 0 ? "var(--high)" : undefined} />
+        <Kpi label="Scope denials" value={Number.isNaN(m.denied) ? "—" : String(m.denied)} tone={m.denied > 0 ? "var(--high)" : undefined} />
         <Kpi label="Registered" value={String(m.registry.length)} meta="in registry" />
       </div>
 
       {/* delegation chain (sample — no live delegation detail endpoint) */}
-      <Card className="mt-4">
+      {SAMPLES && (
+<Card className="mt-4">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div><h3 className="font-display text-sm font-bold">Delegation chain · a-3391</h3><p className="text-[12px] text-muted">Authority narrows down the chain — a child can never hold a scope its parent didn't grant</p></div>
           <SourceTag source="sample" />
@@ -54,6 +55,7 @@ export default function Tessera() {
         </div>
         <div className="mt-3 flex items-center gap-2 text-[11.5px] text-muted2"><span style={{ color: "var(--crit)" }}>●</span> <span><b className="text-text">admin.*</b> requested by a-3391 and <b style={{ color: "var(--crit)" }}>denied</b> — exceeds the grant. Logged to Vestigia.</span></div>
       </Card>
+)}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[1.6fr_1fr]">
         {/* agent registry (live) */}
@@ -74,6 +76,7 @@ export default function Tessera() {
                 </tr>
               </thead>
               <tbody>
+                {m.registry.length === 0 && <EmptyRow cols={5} message={source === "live" ? "No agents registered yet." : "Tessera is not connected."} />}
                 {m.registry.map((a) => (
                   <tr key={a.id} className="hover:bg-surface2">
                     <td className="border-b border-bdsoft py-2.5 pr-2"><span className="font-mono text-[11.5px] text-acc-300">{a.id}</span><div className="text-[11px] text-muted2">{a.role}</div></td>
@@ -89,7 +92,8 @@ export default function Tessera() {
         </Card>
 
         {/* approvals + posture (sample) */}
-        <div className="flex flex-col gap-4">
+        {SAMPLES && (
+<div className="flex flex-col gap-4">
           <Card>
             <div className="mb-2 flex items-center justify-between gap-2">
               <div><h3 className="font-display text-sm font-bold">Pending approvals</h3><p className="text-[12px] text-muted">Four-eyes — the requester cannot approve</p></div>
@@ -118,6 +122,7 @@ export default function Tessera() {
             </div>
           </Card>
         </div>
+)}
       </div>
     </>
   );

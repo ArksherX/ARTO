@@ -52,11 +52,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
             <button onClick={logout} className="rounded-[9px] border border-bd bg-surface2 px-3 py-1.5 text-[12.5px] text-muted hover:border-acc hover:text-acc-300">
               Sign out
             </button>
-          ) : (
-            <span className="grid h-[34px] w-[34px] place-items-center rounded-full font-display text-xs font-bold text-white" style={{ background: "linear-gradient(145deg,var(--acc-300),var(--acc-700))" }}>
-              MO
-            </span>
-          )}
+          ) : null}
         </div>
       </header>
       <main className="mx-auto max-w-[1240px] px-5 pb-20 pt-6">{children}</main>

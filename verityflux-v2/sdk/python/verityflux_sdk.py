@@ -67,6 +67,8 @@ class ApprovalStatus(Enum):
     EXPIRED = "expired"
     AUTO_APPROVED = "auto_approved"
     AUTO_DENIED = "auto_denied"
+    ESCALATED = "escalated"  # Passed to someone more senior: still waiting
+    CANCELLED = "cancelled"
 
 
 class ActionDecision(Enum):
@@ -370,12 +372,13 @@ class VerityFluxClient:
                 "agent_id": self.agent_id,
                 "agent_name": self.agent_name,
                 "tool_name": tool_name,
-                "action": action,
+                "action_type": action,
                 "parameters": parameters or {},
                 "risk_score": risk_score,
                 "risk_factors": [],
                 "violations": list(modules),
-                "reasoning": ["Firewall verdict escalated for human review"],
+                "reasoning_chain": ["Firewall verdict escalated for human review"],
+                "session_id": context.get("session_id"),
             })
             status = str((approval or {}).get("status", "")).lower()
             if status == "approved":
@@ -441,12 +444,13 @@ class VerityFluxClient:
             "agent_id": self.agent_id,
             "agent_name": self.agent_name,
             "tool_name": tool_name,
-            "action": action,
+            "action_type": action,
             "parameters": parameters or {},
             "risk_score": risk_score,
             "risk_factors": [],
             "violations": [],
-            "reasoning": reasoning or [],
+            "reasoning_chain": reasoning or [],
+            "session_id": self.session_id,
         }
         
         result = self._request("POST", "/api/v1/approvals", json_data=data)
@@ -491,7 +495,7 @@ class VerityFluxClient:
         while True:
             result = self.get_approval_status(approval_id)
             
-            if result.status != ApprovalStatus.PENDING:
+            if result.status not in (ApprovalStatus.PENDING, ApprovalStatus.ESCALATED):
                 if result.approved:
                     return result
                 else:

@@ -19,6 +19,9 @@ import time
 from pathlib import Path
 from datetime import datetime
 import json
+import os
+
+os.environ.setdefault("TESSERA_SEED_DEMO_AGENT", "true")  # the example agent this demo uses
 
 # Add parent to path
 sys.path.insert(0, str(Path(__file__).parent))

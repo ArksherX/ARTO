@@ -16,32 +16,28 @@ try:
         wrap_tools_with_security,
         create_secure_agent,
     )
-    LANGCHAIN_AVAILABLE = True
+    from .langchain_integration import LANGCHAIN_AVAILABLE
 except ImportError:
     LANGCHAIN_AVAILABLE = False
 
 # Check for AutoGen
 try:
     from .autogen_integration import (
-        SecureAssistantAgent,
-        SecureUserProxyAgent,
-        VerityFluxGroupChatManager,
         secure_function,
-        create_secure_agents,
+        secure_functions,
     )
-    AUTOGEN_AVAILABLE = True
+    from .autogen_integration import AUTOGEN_AVAILABLE
 except ImportError:
     AUTOGEN_AVAILABLE = False
 
 # Check for CrewAI
 try:
     from .crewai_integration import (
-        SecureAgent,
-        SecureCrew,
         secure_tool,
+        secure_tools,
         create_secure_crew,
     )
-    CREWAI_AVAILABLE = True
+    from .crewai_integration import CREWAI_AVAILABLE
 except ImportError:
     CREWAI_AVAILABLE = False
 
@@ -62,17 +58,13 @@ if LANGCHAIN_AVAILABLE:
 
 if AUTOGEN_AVAILABLE:
     __all__.extend([
-        "SecureAssistantAgent",
-        "SecureUserProxyAgent",
-        "VerityFluxGroupChatManager",
         "secure_function",
-        "create_secure_agents",
+        "secure_functions",
     ])
 
 if CREWAI_AVAILABLE:
     __all__.extend([
-        "SecureAgent",
-        "SecureCrew",
         "secure_tool",
+        "secure_tools",
         "create_secure_crew",
     ])

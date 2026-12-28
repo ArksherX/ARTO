@@ -1327,6 +1327,35 @@ def _agent_record_by_id(agent_id: str) -> Optional[Dict[str, Any]]:
     return record if isinstance(record, dict) else None
 
 
+def _agent_stopped(agent_id: str, user: Any) -> bool:
+    """True if someone quarantined this agent. A quarantined agent's calls are refused in every mode: this is a
+    person's order, not a detector's opinion. The id or the registered name both match, so an agent host that
+    sends either one is stopped."""
+    org_id = user.get("organization_id", "default-org") if isinstance(user, dict) else "default-org"
+    wanted = str(agent_id or "").strip().lower()
+    return any(
+        r.get("status") == "quarantined" and r.get("organization_id") == org_id
+        and wanted in (str(r.get("id")).lower(), str(r.get("name")).strip().lower())
+        for r in list(AGENT_STORE.values()) if isinstance(r, dict)
+    )
+
+
+def _refuse_stopped_agent(module: str, agent_id: str, tool_name: str, session_id: Optional[str]) -> None:
+    """Leave the same trail as any other blocked call."""
+    reason = "Agent is quarantined"
+    _append_capped(ENFORCEMENT_LOG, {
+        "timestamp": datetime.now(UTC).isoformat(), "module": module, "mode": ENFORCEMENT_MODE,
+        "action": "block", "risk_score": 100.0, "agent_id": agent_id, "tool_name": tool_name, "reason": reason,
+    })
+    _emit_integration_event(
+        event_type="ACTION_BLOCKED", agent_id=agent_id, status="BLOCKED", reason=reason, session_id=session_id,
+        evidence={"summary": "Call from a quarantined agent blocked before execution", "tool_name": tool_name},
+        governance={"stage": "contained", "decision": "block", "intervened": True, "contained": True,
+                    "unsafe_action_prevented_before_execution": True, "component": "verityflux",
+                    "control_family": "quarantine"},
+    )
+
+
 def _identity_confidence_score(
     *,
     record: Optional[Dict[str, Any]] = None,
@@ -2323,6 +2352,11 @@ def _get_rate_limiter():
 
 
 def _rate_limit_endpoint_hint(path: str):
+    # Every guarded tool call makes two of these requests; a refused one stops the tool or loses its result.
+    if path in ("/api/v2/evaluate", "/api/v2/observe", "/api/v2/intercept/tool-call"):
+        return "runtime"
+    if path.endswith("/login"):
+        return "/login"
     if "/auth" in path:
         return "auth"
     if "/scan" in path:
@@ -2558,8 +2592,8 @@ class _TokenBucket:
 
 
 _rate_limiter = _TokenBucket(
-    rate=float(os.getenv("VERITYFLUX_RATE_LIMIT_RPS", "10")),
-    capacity=float(os.getenv("VERITYFLUX_RATE_LIMIT_BURST", "30")),
+    rate=float(os.getenv("VERITYFLUX_RATE_LIMIT_RPS", "50")),
+    capacity=float(os.getenv("VERITYFLUX_RATE_LIMIT_BURST", "100")),
 )
 
 
@@ -4358,6 +4392,31 @@ async def quarantine_agent(
     return {"message": f"Agent {agent_id} quarantined", "reason": reason}
 
 
+@app.post("/api/v1/soc/agents/{agent_id}/release", tags=["SOC"])
+async def release_agent(
+    agent_id: str,
+    reason: str = Body(..., embed=True),
+    user: Dict = Depends(get_current_user)
+):
+    """
+    Release a quarantined agent, so its calls are checked normally again
+    """
+    org_id = user.get("organization_id", "default-org") if isinstance(user, dict) else "default-org"
+    record = AGENT_STORE.get(agent_id)
+    if not record or record.get("organization_id") != org_id:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    if record.get("status") != "quarantined":
+        raise HTTPException(status_code=409, detail="Agent is not quarantined")
+    record["status"] = "healthy"
+    record["updated_at"] = datetime.now(UTC)
+    _save_agent_store()
+    _emit_integration_event(
+        event_type="agent_released", agent_id=agent_id, status="success", reason=reason,
+        evidence={"name": record.get("name"), "reason": reason}, correlation_id=agent_id,
+    )
+    return {"message": f"Agent {agent_id} released", "reason": reason}
+
+
 # -----------------------------------------------------------------------------
 # Metrics & Dashboard
 # -----------------------------------------------------------------------------
@@ -5126,6 +5185,9 @@ def _detector_status() -> dict:
         "adversarial_scorer": {"provider": None, "model": None, "live": False},
         "nemoguard": {"enabled": False, "model": None},
         "arto_endpoint": {"endpoint_name": None, "enabled": False},
+        # The combined conversation score (cognitive_firewall/ensemble_scorer.py) is not called by /api/v2/evaluate.
+        # Change this when it is: tests/unit/test_conversation_detection_status.py compares the two.
+        "conversation_detection": {"running": False, "reason": "The server does not run the combined conversation score."},
     }
     try:
         scorer = _get_adversarial_scorer()
@@ -5471,6 +5533,12 @@ async def intercept_tool_call(req: InterceptToolCallRequest, user: Dict = Depend
     """Intercept a tool call before execution."""
     # Without a token the call is not rejected (valid=True keeps the protocol analyzer from treating it as a forged
     # identity), but it is unverified: identity confidence is penalized and the response says so.
+    if _agent_stopped(req.agent_id, user):
+        _refuse_stopped_agent("tool_call", req.agent_id, req.tool_name, req.session_id)
+        return {
+            "action": "block", "risk_score": 100.0, "reasoning": "Agent is quarantined",
+            "violations": ["Agent is quarantined"], "schema_valid": True, "schema_errors": [], "identity_valid": False,
+        }
     identity_result = {"valid": True, "verified": False, "has_sender_binding": False, "reason": "not_provided"}
     if req.mcp_tool_token:
         identity_result = _mcp_verify(
@@ -6627,6 +6695,13 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
         "details": {},
     }
 
+    # 0. An agent someone quarantined gets nothing, whatever it asks for
+    if _agent_stopped(req.agent_id, user):
+        _refuse_stopped_agent("evaluate", req.agent_id, req.tool_name, req.session_id)
+        verdict.update(action="block", risk_score=100.0, modules_run=["quarantine"],
+                       details={"quarantine": {"reason": "Agent is quarantined"}})
+        return verdict
+
     # 1. Adversarial scoring on user input
     if req.user_input:
         scorer = _get_adversarial_scorer()
@@ -6742,7 +6817,8 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
             verdict["action"] = "block" if ENFORCEMENT_MODE == "enforce" else "escalate"
         verdict["modules_run"].append("tool_interceptor")
         verdict["risk_score"] = max(verdict["risk_score"], tool_result.risk_score)
-        if tool_result.action in ("block", "escalate"):
+        # The strictest answer wins: an "escalate" here must not soften a "block" already given above
+        if tool_result.action == "block" or (tool_result.action == "escalate" and verdict["action"] != "block"):
             verdict["action"] = tool_result.action
 
     # 4b. Cross-agent taint: tainted data (from a sensitive read reported via /api/v2/observe, by any agent of

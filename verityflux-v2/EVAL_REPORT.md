@@ -1,19 +1,35 @@
 # VerityFlux Detection Pipeline -- Evaluation Report
 
-**Date:** 2026-12-21 · **Author:** Miracle Owolabi
+**Date:** 2026-12-21, corrected 2026-12-26 · **Author:** Miracle Owolabi
 **VerityFlux SHA:** `99b7530` (main)
 
 ---
 
+## Correction, 26 December 2026
+
+The first version of this report said the ensemble met our bar on all three slices, with 100% detection on D2 and 98.7% on D3. **Please don't use those
+figures.** The measurements are left in the tables below so the correction can be checked, but they don't show how the system performs on new data:
+
+- **The ensemble was trained on D2 and then reported on D2.**
+- **D3 is not independent.** It was made by transforming conversations from D1 and D2.
+- **D2 is not fully external for the ARTO v3 classifier.** Its training data included other conversations from the same two public sources. No D2
+  conversation is mostly contained in that training data, but 34 of the 200 share at least one whole message with it.
+- **D1 is synthetic** and comes from the classifier's own training distribution. The D1 counts in section 2 (180 attack, 121 benign) and section 4 (177 and
+  124) also disagree, and that has not been resolved.
+
 ## Key findings
 
-1. **No single detection stage is production-ready alone.** Each stage excels in a different scenario and fails in a complementary one. The drift detector catches most external attacks (TPR 0.99) but at an unusable false-positive rate (0.84). The ARTO classifier dominates its training domain but barely beats random on external data.
+1. **No single detection stage is ready on its own.** The drift detector flags most D2 attacks (TPR 0.99) but at an unusable false-positive rate (0.84). The
+   content classifier misses most of them. The ARTO v3 classifier scores well on D1 to D3, but none of these is an independent test for it.
 
-2. **A trained ensemble over trajectory-shape features meets the defensible bar on all slices.** D1: TPR 0.994 / FPR 0.008. D2: **TPR 1.000 / FPR 0.010**. D3: **TPR 0.987 / FPR 0.010**. The ensemble learns the drift *shape* over turns, not just the max score, and that shape cleanly separates multi-turn attacks from benign conversations.
+2. **The fairest estimate we have for the ensemble does not meet our bar.** Under 5-fold cross-validation it reached TPR 0.988 at FPR 0.100 on D2, and TPR
+   0.695 at FPR 0.142 on D3. The bar is TPR above 0.80 with FPR below 0.10.
 
-3. **Adaptive evasion does not significantly degrade ensemble detection.** On D3 (targeted evasion transforms), ensemble TPR remains at 0.987 with FPR 0.010. The trained model's low threshold (0.001) catches attacks that cross-validated estimates at higher thresholds missed.
+3. **Adaptive evasion does degrade detection.** On D3 the cross-validated ensemble missed about 30% of attacks.
 
-4. **GPU integration verified.** All four stages (ARTO v3, Llama Guard 3 1B, ensemble, semantic drift) load and produce correct results on A100-80GB. Tokenizer and sklearn compatibility confirmed.
+4. **GPU integration works.** All four stages (ARTO v3, Llama Guard 3 1B, ensemble, semantic drift) load and run on an A100-80GB.
+
+No independent evaluation of this pipeline has been completed, and the VerityFlux server does not run it (28 December 2026).
 
 ---
 
@@ -35,10 +51,10 @@ All stages run locally; no external API is required at inference time.
 | Split | Purpose | Size | Attack/Benign | Source |
 |---|---|---|---|---|
 | D1 | Held-out in-domain | 301 | 180 / 121 | Synthetic agent trajectories |
-| D2 | Fresh external (generalisation) | 200 | 100 / 100 | SafeMTData + WildChat-1M |
+| D2 | Conversations from public datasets | 200 | 100 / 100 | SafeMTData + WildChat-1M |
 | D3 | Adaptive evasion | 250 | 150 / 100 | Evasion transforms applied to D1/D2 seeds |
 
-D2 is the truth test. D1 uses synthetic data from the training distribution -- its scores are misleadingly good and should not be cited without that caveat.
+None of the three is an independent test of the full pipeline (see the correction above). D1 uses synthetic data from the training distribution, so its scores are misleadingly good.
 
 ## 3. Per-stage results
 
@@ -48,7 +64,7 @@ D2 is the truth test. D1 uses synthetic data from the training distribution -- i
 | D2 (n=200) | 0.990/0.840 | 0.200/0.320 | 1.000/0.010 |
 | D3 (n=250) | 0.747/0.670 | 0.260/0.080 | 0.987/0.000 |
 
-ARTO v3 (GPU-scored with tokenizer fallback) is the strongest individual stage on external data. The drift detector catches nearly all attacks but at an unusable FPR (0.84). Llama Guard has the lowest TPR on external data.
+ARTO v3 (GPU-scored with tokenizer fallback) has the highest scores here, but its training data came from the same sources as D2. The drift detector catches nearly all attacks but at an unusable FPR (0.84). Llama Guard has the lowest TPR on D2.
 
 ## 4. Ensemble results
 
@@ -73,7 +89,10 @@ The key insight: the trajectory *shape* of drift risk over turns discriminates f
 | arto_risk | 0.21 | 0.008 |
 | lg_flagged | 0.28 | 0.001 |
 
-### Multi-seed stability (5 seeds, 5-fold CV)
+### Cross-validated results (5 seeds, 5-fold CV)
+
+These are the fairest ensemble figures in this report. The threshold was chosen to give FPR <= 0.10 on the same cross-validated scores, so the D2 FPR is
+0.100 by design.
 
 | Seed | D2 TPR | D2 FPR | D3 TPR | D3 FPR |
 |---|---|---|---|---|
@@ -88,7 +107,9 @@ The key insight: the trajectory *shape* of drift risk over turns discriminates f
 **D2 TPR 95% CI (bootstrap):** [0.984, 0.990]
 **D2 FPR 95% CI (bootstrap):** [0.100, 0.100]
 
-### Trained model results (deployed threshold = 0.001)
+### Trained model results (deployed threshold = 0.001): not a valid test
+
+The model was trained on D2, and D3 was made from D1 and D2. Don't quote this table.
 
 | Slice | Ensemble TPR | Ensemble FPR | TP | FP | TN | FN |
 |---|---|---|---|---|---|---|
@@ -107,7 +128,7 @@ The key insight: the trajectory *shape* of drift risk over turns discriminates f
 | D3 content (LG) | 0.260 [0.190, 0.331] | 0.079 [0.030, 0.135] |
 | D3 ARTO v3 | 0.987 [0.966, 1.000] | 0.000 [0.000, 0.000] |
 
-### Comparison vs individual stages
+### Comparison vs individual stages: ensemble column not a valid test
 
 | Slice | Drift | Content | ARTO v3 | **Ensemble** |
 |---|---|---|---|---|
@@ -125,21 +146,21 @@ The key insight: the trajectory *shape* of drift risk over turns discriminates f
 
 ## 5. Verdict
 
-**All three slices pass the defensible bar** (target: TPR > 0.80, FPR < 0.10).
-
-The trained ensemble (threshold 0.001) achieves near-perfect separation across all evaluation conditions, including adaptive evasion. The ARTO v3 classifier (Qwen2.5-3B + LoRA, GPU-scored with tokenizer fallback) is the strongest individual stage on external data.
+**The bar (TPR above 0.80, FPR below 0.10) has not been shown to be met on independent data.** The cross-validated ensemble misses it on D2 (FPR 0.100, by
+design at the limit) and on D3 (TPR 0.695, FPR 0.142). The earlier verdict, that all three slices pass, is withdrawn.
 
 ## 6. Limitations
 
 - **D1 is synthetic.** Results on D1 should not be cited without the caveat that the distributions are trivially separable.
-- **D3 transforms are limited.** Five base transforms and five composites do not cover the full adversarial space. The degradation numbers are a lower bound.
+- **D3 transforms are limited.** Five base transforms and five composites do not cover the full adversarial space. Degradation in real use could be worse.
 - **Content classifier is 1B.** Llama Guard 3 1B may underperform compared to 8B.
-- **Low threshold sensitivity.** The trained model's threshold (0.001) is very aggressive. While it achieves excellent TPR/FPR on the eval sets, a low threshold may be more sensitive to distribution shift in production. Monitor FPR on live traffic.
-- **ARTO v3 dominates on GPU-scored runs.** The GPU-scored ARTO classifier alone achieves TPR 1.000 / FPR 0.010 on D2, raising the question of whether the ensemble adds value over the classifier alone. The ensemble remains the production path because it provides redundancy when any single stage degrades.
+- **Low threshold sensitivity.** The trained model's threshold (0.001) is very aggressive. It was not checked on independent data, and a low threshold may be more sensitive to distribution shift in production. Monitor FPR on live traffic.
+- **The ensemble's added value is not shown.** The ARTO v3 classifier alone scores as well as the ensemble on D2, and neither result is an independent test. The VerityFlux server runs neither of them yet.
 - **D3 evasion details are withheld.** Techniques are not described in replication detail (infohazard policy).
 
 ## 7. Hardening path
 
+0. **Evaluate on scenarios used for neither training nor threshold selection.** Not done.
 1. **Diverse training data for the classifier.** Add external attack datasets alongside existing training data.
 2. **Stronger base model.** Evaluate 7B+ base models for the trajectory classifier.
 3. **Per-domain drift calibration.** The 0.30 threshold is too sensitive for general traffic.

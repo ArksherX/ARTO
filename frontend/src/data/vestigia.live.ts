@@ -48,7 +48,7 @@ export function useVestigia() {
           typeof iv?.is_valid === "boolean" ? iv.is_valid :
           typeof he?.ledger_valid === "boolean" ? he.ledger_valid : undefined;
         const issues = Array.isArray(iv?.issues)
-          ? iv.issues.slice(0, 5).map((x: any) => ({
+          ? iv.issues.filter((x: any) => String(x?.severity).toLowerCase() !== "valid").slice(0, 5).map((x: any) => ({
               severity: String(x?.severity ?? ""), type: String(x?.type ?? ""),
               description: String(x?.description ?? ""), entry: num(x?.entry_index, NaN),
             }))
@@ -63,7 +63,7 @@ export function useVestigia() {
               issues,
             },
             totalEvents: num(st?.total_events ?? he?.total_events, NaN),
-            events: events.length ? events : sampleVestigia.events,
+            events,
           },
         };
       } catch {

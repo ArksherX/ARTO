@@ -15,3 +15,4 @@ def test_export_requires_two_approvers():
         headers={"X-Approver-1": "a", "X-Approver-2": "b"}
     )
     assert resp_ok.status_code == 200
+    assert resp_ok.text == "" or resp_ok.text.startswith("actor_id,") or "event_id" in resp_ok.text.splitlines()[0]

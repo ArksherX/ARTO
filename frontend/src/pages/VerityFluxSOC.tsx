@@ -1,6 +1,7 @@
 import { Card, Kpi, PageHeader, SourceTag } from "../components/ui";
-import { LoadingLine } from "../components/states";
+import { LoadingLine, NotConnected } from "../components/states";
 import { useSoc } from "../data/soc.live";
+import { SAMPLES } from "../lib/samples";
 
 const THREAT_TONE: Record<string, string> = {
   green: "var(--ok)", low: "var(--ok)", medium: "var(--med)", high: "var(--high)",
@@ -17,7 +18,7 @@ export default function VerityFluxSOC() {
     <>
       <PageHeader
         title="SOC Command Center"
-        badge={m && (
+        badge={m && (source === "live" || SAMPLES) && (
           <span className="inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[12.5px] font-semibold uppercase"
             style={{ color: tone, borderColor: tone, background: `color-mix(in srgb, ${tone} 13%, transparent)` }}>
             ● {m.threat}
@@ -26,7 +27,8 @@ export default function VerityFluxSOC() {
         sub={<SourceTag source={source} />}
       />
       <LoadingLine show={q.isPending} />
-      {m && (
+      {q.data && source !== "live" && !SAMPLES && <NotConnected />}
+      {m && (source === "live" || SAMPLES) && (
         <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <Kpi label="Open incidents" value={String(m.incidentsOpen)} tone={m.incidentsOpen > 0 ? "var(--crit)" : undefined} meta={`${m.incidentsTotal} total`} />

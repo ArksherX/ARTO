@@ -62,8 +62,10 @@ class TestPIIDetection:
         matches = classifier.detect_pii("IP: 192.168.1.42")
         assert any(m.pii_type == "ipv4" for m in matches)
 
-    def test_detects_api_key(self, classifier):
-        matches = classifier.detect_pii("key: STRIPE_KEY_EXAMPLE_REDACTED")
+    # Made-up keys, put together here so that no scanner takes them for real ones
+    @pytest.mark.parametrize("prefix", ["sk_" + "live_", "sk-" + "proj-", "gh" + "p_"])
+    def test_detects_api_key(self, classifier, prefix):
+        matches = classifier.detect_pii("key: " + prefix + "EXAMPLE0" * 4)
         assert any(m.pii_type == "api_key" for m in matches)
 
     def test_no_false_positive_on_clean_text(self, classifier):

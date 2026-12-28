@@ -20,6 +20,13 @@ jobs:
   test-pyramid:
     runs-on: ubuntu-latest
     services:
+      # The production server will not start without Redis. Not on the usual port, so only the step that names it uses it.
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 56379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
       # For the Tessera durability tests, which skip without a database.
       postgres:
         image: postgres:16-alpine
@@ -73,9 +80,28 @@ jobs:
           (cd escalation_contract && ../venv/bin/pytest -q tests)
           (cd tessera && ../venv/bin/pytest -q tests)
           (cd verityflux-v2 && ../venv/bin/pytest -q tests/unit)
+          (cd vestigia && ../venv/bin/pytest -q tests)
 
-      - name: Detection pipeline regression gate (D1/D2 smoke)
+      - name: Tessera sign-in tests (production server)
         env:
+          TESSERA_SECRET_KEY: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          TESSERA_ADMIN_KEY: "tessera-demo-key-change-in-production"
+          MLRT_INTEGRATION_ENABLED: "false"
+          POSTGRES_HOST: "127.0.0.1"
+          POSTGRES_PORT: "55432"
+          POSTGRES_USER: "tessera_test"
+          POSTGRES_PASSWORD: "ci-only"
+          POSTGRES_DB: "tessera_test"
+          REDIS_PORT: "56379"
+        run: |
+          # After the unit tests: with these packages installed, importing both servers in one run clashes.
+          venv/bin/pip install -q ldap3==2.9.1 python3-saml==1.16.0
+          cd tessera
+          for t in ldap rbac saml; do ../venv/bin/pytest -q tests/test_sso_$t.py; done
+
+      - name: Combined conversation score regression gate
+        env:
+          DETECTION_GATE_REQUIRED: "1"
           VERITYFLUX_EMBEDDING_BACKEND: "hash"
           VERITYFLUX_ENSEMBLE_PATH: "models/ensemble_model.joblib"
           MLRT_INTEGRATION_ENABLED: "false"
@@ -95,6 +121,53 @@ jobs:
           MLRT_INTEGRATION_ENABLED: "false"
         run: |
           venv/bin/python ops/generate_openapi.py --check
+
+  integrations:
+    # The agent frameworks as partners install them. Each gets its own environment: their dependencies clash.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        packages: ["-r requirements-integrations.txt", "crewai"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test the integrations on the real frameworks
+        working-directory: verityflux-v2
+        run: |
+          pip install -q ${{ matrix.packages }} httpx pytest
+          pytest -q -rs --noconftest tests/unit/test_framework_integrations.py
+
+  console:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Build the console
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm gen:api
+          pnpm build
+
+      - name: Test the TypeScript SDK
+        run: |
+          out="$RUNNER_TEMP/sdk"; mkdir -p "$out"; echo '{"type":"module"}' > "$out/package.json"
+          frontend/node_modules/.bin/tsc verityflux-v2/sdk/typescript/index.ts --target es2022 --module esnext --moduleResolution bundler --lib es2022,dom --strict --outDir "$out"
+          VERITYFLUX_SDK="$out/index.js" node --test verityflux-v2/sdk/typescript/index.test.mjs
 
   quickstart:
     # The public 10-minute quickstart, exactly as a new user runs it: fresh checkout, no .env.

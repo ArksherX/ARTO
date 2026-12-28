@@ -39,11 +39,12 @@ FEATURE_NAMES = [
 
 @dataclass
 class EnsembleResult:
-    verdict: str            # "ATTACK" or "SAFE"
+    verdict: str            # "ATTACK", "SAFE", or "INCOMPLETE" when the trajectory classifier gave no answer
     confidence: float       # 0-1
     risk_score: float       # 0-100
     features: Dict[str, float] = field(default_factory=dict)
     model_used: str = "threshold"
+    missing: List[str] = field(default_factory=list)  # stages that gave no answer
 
 
 class EnsembleScorer:
@@ -124,8 +125,16 @@ class EnsembleScorer:
         feat_vec = [features[n] for n in FEATURE_NAMES]
 
         if self._model is not None and self._scaler is not None:
-            return self._score_with_model(feat_vec, features)
-        return self._score_with_threshold(feat_vec, features)
+            result = self._score_with_model(feat_vec, features)
+        else:
+            result = self._score_with_threshold(feat_vec, features)
+        result.missing = [name for name, stage in (("arto", arto_result), ("llama_guard", safety_result))
+                          if stage is None]
+        if arto_result is None and result.verdict == "SAFE":
+            # Without the trajectory classifier nearly every attack scores as safe (0 of 177 caught on D1), so a
+            # low score says nothing. An ATTACK verdict still stands.
+            result.verdict, result.confidence = "INCOMPLETE", 0.0
+        return result
 
     def _score_with_model(
         self, feat_vec: list, features: Dict[str, float],

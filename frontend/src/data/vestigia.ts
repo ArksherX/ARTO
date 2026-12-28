@@ -1,3 +1,4 @@
+import { SAMPLES } from "../lib/samples";
 export interface LedgerEvent {
   seq: string; time: string; source: string; event: string;
   summary: string; hash: string; prev: string; status: string;
@@ -9,7 +10,7 @@ export interface VestigiaModel {
   events: LedgerEvent[];
 }
 
-export const sampleVestigia: VestigiaModel = {
+const filled: VestigiaModel = {
   integrity: { valid: true, totalEntries: 10482, issues: [] },
   totalEvents: 8214,
   events: [
@@ -18,3 +19,7 @@ export const sampleVestigia: VestigiaModel = {
     { seq: "event_010480", time: "13:29:06", source: "verityflux", event: "DETECTION_FLAGGED", summary: "prompt-injection blocked", hash: "b2fa7701", prev: "cc4192b7", status: "WARNING" },
   ],
 };
+
+export const sampleVestigia: VestigiaModel = SAMPLES
+  ? filled
+  : { integrity: { valid: undefined, totalEntries: NaN, issues: [] }, totalEvents: NaN, events: [] };

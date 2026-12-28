@@ -388,7 +388,9 @@ class VestigiaTracer:
                 from opentelemetry.propagate import inject
 
                 inject(headers)
-                return headers
+                if "traceparent" in headers or not self._active_spans:
+                    return headers
+                # start_span() does not make its span the current one, so inject() finds none: use it directly
             except Exception as exc:
                 logger.warning("Context injection failed: %s", exc)
 

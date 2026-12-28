@@ -1,6 +1,7 @@
 import { Card, Kpi, PageHeader, SourceTag } from "../components/ui";
-import { LoadingLine } from "../components/states";
+import { LoadingLine, NotConnected } from "../components/states";
 import { useVestigiaStats, type StatBucket } from "../data/vestigiaStats.live";
+import { SAMPLES } from "../lib/samples";
 
 function BreakdownBars({ title, items }: { title: string; items: StatBucket[] }) {
   const max = Math.max(1, ...items.map((i) => i.n));
@@ -35,7 +36,8 @@ export default function VestigiaStatistics() {
     <>
       <PageHeader title="Vestigia · Statistics" sub={<SourceTag source={source} />} />
       <LoadingLine show={q.isPending} />
-      {m && (
+      {q.data && source !== "live" && !SAMPLES && <NotConnected />}
+      {m && (source === "live" || SAMPLES) && (
         <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <Kpi label="Total events" value={m.totalEvents.toLocaleString()} />

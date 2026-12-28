@@ -19,6 +19,7 @@ class AccessDecision(Enum):
     DENY_INVALID_TOKEN = "deny_invalid_token"
     DENY_EXPIRED = "deny_expired"
     DENY_REVOKED = "deny_revoked"
+    DENY_AGENT_STOPPED = "deny_agent_stopped"
     DENY_SCOPE_MISMATCH = "deny_scope_mismatch"
     DENY_DPOP_INVALID = "deny_dpop_invalid"
     DENY_DEPENDENCY_RISK = "deny_dependency_risk"
@@ -53,6 +54,32 @@ class Gatekeeper:
         self.registry = registry or getattr(token_generator, "registry", None)
         self.replay_cache = TokenReplayCache()
     
+    def stopped(self, payload: dict) -> Optional[GatekeeperResult]:
+        """The refusal for a genuine token that has been stopped, or None if it may be used.
+
+        A token is stopped when it was revoked, when its agent is no longer active, or when either is true of
+        anything it was delegated from. Suspending an agent therefore cuts off the tokens it already holds,
+        and its sub-agents, at the next call.
+        """
+        agent_id = payload.get('sub')
+        links = [l for l in payload.get('delegation_chain') or [] if isinstance(l, dict)]
+        if self.revocation_list.is_revoked(payload.get('jti')):
+            return GatekeeperResult(decision=AccessDecision.DENY_REVOKED, agent_id=agent_id,
+                                    reason="Token has been revoked")
+        for link in links:
+            if link.get('jti') and self.revocation_list.is_revoked(link['jti']):
+                return GatekeeperResult(
+                    decision=AccessDecision.DENY_REVOKED, agent_id=agent_id,
+                    reason=f"A token this was delegated from has been revoked (agent {link.get('agent_id')})")
+        if self.registry:
+            for held_by in [agent_id] + [l.get('agent_id') for l in links]:
+                agent = self.registry.get_agent(held_by) if held_by else None
+                status = str(getattr(agent, "status", "active") or "active").lower() if agent else "active"
+                if status != "active":
+                    return GatekeeperResult(decision=AccessDecision.DENY_AGENT_STOPPED, agent_id=agent_id,
+                                            reason=f"Agent '{held_by}' is {status}")
+        return None
+
     def validate_access(
         self, 
         token: str, 
@@ -74,25 +101,10 @@ class Gatekeeper:
                 reason="Token is invalid or expired"
             )
         
-        # Check revocation
-        jti = payload.get('jti')
-        if self.revocation_list.is_revoked(jti):
-            return GatekeeperResult(
-                decision=AccessDecision.DENY_REVOKED,
-                agent_id=payload.get('sub'),
-                reason="Token has been revoked"
-            )
-
-        # A delegated token is only as valid as every token it was delegated from: revoking a parent
-        # must also cut off its sub-agents, however many hops down.
-        for link in payload.get('delegation_chain') or []:
-            parent_jti = link.get('jti') if isinstance(link, dict) else None
-            if parent_jti and self.revocation_list.is_revoked(parent_jti):
-                return GatekeeperResult(
-                    decision=AccessDecision.DENY_REVOKED,
-                    agent_id=payload.get('sub'),
-                    reason=f"A token this was delegated from has been revoked (agent {link.get('agent_id')})"
-                )
+        # Revoked tokens and stopped agents, for this token and everything it was delegated from
+        refusal = self.stopped(payload)
+        if refusal:
+            return refusal
 
         # DPoP verification (if required or provided)
         cnf = payload.get("cnf") or {}

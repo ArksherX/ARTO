@@ -113,3 +113,36 @@ def test_sdk_report_tool_result_posts_to_observe():
     client._request = lambda method, path, json_data=None, params=None: calls.append((path, json_data)) or {}
     client.report_tool_result("read_file", {"path": "/secrets/k"}, SECRET)
     assert calls[0][0] == "/api/v2/observe" and calls[0][1]["session_id"] == "wf-1"
+
+
+@pytest.mark.parametrize("text,sent", [
+    ("DB_PASSWORD=Tr0ub4dor&3xyz", "Tr0ub4dor&3xyz"),
+    ('{"api_key": "9f8e7d6c5b4a"}', "https://x.example/?k=9f8e7d6c5b4a"),
+    ("password: hunter2-SECRET-99", "note password=hunter2-SECRET-99 end"),
+    ("password: hunter2-SECRET-99", __import__("base64").b64encode(b"password: hunter2-SECRET-99").decode()),
+])
+def test_values_labelled_as_secrets_are_tracked_wherever_they_were_read(text, sent):
+    t = SessionTaintTracker()
+    assert t.observe("o", "s", "a", "read_file", {"path": "notes.txt"}, text) == 1
+    assert t.check_sink("o", "s", "a", "http_post", {"body": sent})
+
+
+@pytest.mark.parametrize("text", ["password: required", "Set your password: at least 12 characters", "secret=changeme",
+                                  "The API key: see the vault", "token count: 4096"])
+def test_talk_about_passwords_is_not_tracked(text):
+    assert SessionTaintTracker().observe("o", "s", "a", "read_file", {"path": "notes.txt"}, text) == 0
+
+
+def test_a_tool_can_be_added_to_the_ones_that_send_data_out(monkeypatch):
+    assert not SessionTaintTracker().is_sink("notify_customer")
+    monkeypatch.setenv("VERITYFLUX_TAINT_EXTRA_SINK_TOOLS", "notify_customer")
+    assert SessionTaintTracker().is_sink("notify_customer") and SessionTaintTracker().is_sink("http_post")
+
+
+def test_tool_calls_and_logins_have_their_own_limits():
+    import api.v2.main as main
+    from core.rate_limiting import InMemoryRateLimiter, RateLimitConfig
+    limits = InMemoryRateLimiter(RateLimitConfig())
+    per_minute = lambda path: limits._get_limits(main._rate_limit_endpoint_hint(path))[0]
+    assert per_minute("/api/v2/evaluate") == per_minute("/api/v2/observe") == 1200
+    assert per_minute("/api/v1/auth/login") == 10 and per_minute("/api/v1/soc/agents") == 60
