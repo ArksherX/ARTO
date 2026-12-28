@@ -20,6 +20,13 @@ jobs:
   test-pyramid:
     runs-on: ubuntu-latest
     services:
+      # The production server will not start without Redis. Not on the usual port, so only the step that names it uses it.
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 56379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
       # For the Tessera durability tests, which skip without a database.
       postgres:
         image: postgres:16-alpine
@@ -85,6 +92,7 @@ jobs:
           POSTGRES_USER: "tessera_test"
           POSTGRES_PASSWORD: "ci-only"
           POSTGRES_DB: "tessera_test"
+          REDIS_PORT: "56379"
         run: |
           # After the unit tests: with these packages installed, importing both servers in one run clashes.
           venv/bin/pip install -q ldap3==2.9.1 python3-saml==1.16.0
