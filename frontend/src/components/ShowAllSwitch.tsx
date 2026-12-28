@@ -9,5 +9,9 @@ export function ShowAllSwitch({ on, onChange }: { on: boolean; onChange: (v: boo
 }
 
 /** Blocked and critical entries must not share the colour of a normal one. */
-export const statusTone = (status: string): string =>
-  status === "BLOCKED" || status === "CRITICAL" ? "var(--crit)" : status === "WARNING" ? "var(--high)" : "var(--ok)";
+export function statusTone(status: string): string {
+  const s = status.toLowerCase();
+  if (/block|critical|denied|deny|fail/.test(s)) return "var(--crit)";
+  if (/warn|escalate|review/.test(s)) return "var(--high)";
+  return "var(--ok)";
+}

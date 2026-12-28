@@ -128,6 +128,30 @@ function coerceAction(v: unknown): Action {
   return "Flagged";
 }
 
+export interface ToolCall { time: string; agent: string; tool: string; decision: string; risk: number | null }
+
+/** The latest tool calls the server decided on. Null when it could not be read. */
+export function useToolCalls() {
+  return useQuery<ToolCall[] | null>({
+    queryKey: ["vf", "tool-calls"],
+    queryFn: async () => {
+      const { data, error } = await verityflux.GET("/api/v2/tool-calls", { params: { query: { limit: 8 } } });
+      const items = (data as any)?.items;
+      if (error || !Array.isArray(items)) return null;
+      const words: Record<string, string> = { allow: "Allowed", block: "Blocked", escalate: "Sent for review" };
+      return items.map((c: any) => ({
+        time: String(c?.timestamp ?? "").slice(11, 19),
+        agent: String(c?.agent_name ?? ""),
+        tool: String(c?.tool_name ?? ""),
+        decision: words[c?.decision] ?? String(c?.decision ?? ""),
+        risk: c?.risk_score == null ? null : Math.round(num(c.risk_score)),
+      }));
+    },
+    retry: 0,
+    refetchInterval: 5_000,
+  });
+}
+
 export function useDetections() {
   return useQuery<Sourced<Detection[]>>({
     queryKey: ["vf", "events"],

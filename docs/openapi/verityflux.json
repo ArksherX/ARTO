@@ -8791,6 +8791,58 @@
         ]
       }
     },
+    "/api/v2/tool-calls": {
+      "get": {
+        "description": "The latest tool calls this server decided on for your organization, newest first. Arguments are not kept.",
+        "operationId": "recent_tool_calls_api_v2_tool_calls_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Recent Tool Calls",
+        "tags": [
+          "Enterprise"
+        ]
+      }
+    },
     "/api/v2/tools/sign": {
       "post": {
         "description": "Cryptographically sign a tool manifest.",

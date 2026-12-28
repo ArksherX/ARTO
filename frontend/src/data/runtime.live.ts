@@ -66,7 +66,6 @@ export function useSessions() {
           flagged_turns: s.flagged_turns ?? 0,
           last_updated: s.last_updated ?? "",
         }));
-        if (items.length === 0) return { source: "offline" as Source, data: [] };
         return { source: "live" as Source, data: items };
       } catch {
         return { source: "offline" as Source, data: [] };
