@@ -416,6 +416,20 @@ class VerityFluxClient:
             "result": result,
         })
 
+    def share_messages(self, messages: List[Dict[str, str]], session_id: str = None) -> Dict:
+        """
+        Share new chat messages of this session, oldest first: [{"role": "user" or "assistant", "content": "..."}].
+
+        Optional, and off unless you call it: this sends your users' text to your VerityFlux server, which holds it in
+        memory for a limited time and never writes it to the record. Returns a report. It never blocks a call.
+        """
+        session = session_id or self.session_id
+        if not session:
+            raise VerityFluxError("share_messages needs a session_id (client or call)")
+        return self._request("POST", "/api/v2/conversation", json_data={
+            "agent_id": self.agent_id, "session_id": session, "messages": messages,
+        })
+
     def request_approval(
         self,
         tool_name: str,

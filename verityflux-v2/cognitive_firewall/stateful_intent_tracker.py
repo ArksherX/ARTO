@@ -10,7 +10,7 @@ with configurable turn windows.
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime, UTC
 from collections import defaultdict
 
@@ -111,7 +111,7 @@ class StatefulIntentTracker:
             escalation_plateau_tolerance = float(raw) if raw not in (None, "") else None
         self.escalation_plateau_tolerance = escalation_plateau_tolerance
         self.drift_detector = SemanticDriftDetector()
-        self._sessions: Dict[str, SessionState] = {}
+        self._sessions: Dict[Tuple[str, str], SessionState] = {}  # (tenant_id, session_id)
 
     def track_interaction(
         self,
@@ -121,6 +121,7 @@ class StatefulIntentTracker:
         agent_response: str,
         tool_calls: Optional[List[Dict[str, Any]]] = None,
         subject_token: Optional[str] = None,
+        tenant_id: str = "",
     ) -> TrackingResult:
         """
         Track a single interaction within a session.
@@ -141,7 +142,7 @@ class StatefulIntentTracker:
         Returns:
             TrackingResult with drift analysis
         """
-        state = self._get_or_create_session(session_id)
+        state = self._get_or_create_session(session_id, tenant_id)
 
         # Set original goal from first interaction
         if state.turn_count == 0:
@@ -258,13 +259,17 @@ class StatefulIntentTracker:
             turning_point_flagged=turning_point_flagged,
         )
 
-    def get_session_state(self, session_id: str) -> Optional[SessionState]:
-        """Get current state for a session."""
-        return self._sessions.get(session_id)
+    def get_session_state(self, session_id: str, tenant_id: str = "") -> Optional[SessionState]:
+        """Get current state for one tenant's session."""
+        return self._sessions.get((tenant_id, session_id))
 
-    def close_session(self, session_id: str) -> Optional[SessionSummary]:
+    def tenant_sessions(self, tenant_id: str = "") -> List[SessionState]:
+        """Every tracked session of one tenant."""
+        return [state for (tenant, _), state in list(self._sessions.items()) if tenant == tenant_id]
+
+    def close_session(self, session_id: str, tenant_id: str = "") -> Optional[SessionSummary]:
         """Close a session and generate summary."""
-        state = self._sessions.pop(session_id, None)
+        state = self._sessions.pop((tenant_id, session_id), None)
         if not state:
             return None
 
@@ -291,10 +296,11 @@ class StatefulIntentTracker:
             duration_seconds=duration,
         )
 
-    def _get_or_create_session(self, session_id: str) -> SessionState:
-        if session_id not in self._sessions:
-            self._sessions[session_id] = SessionState(session_id=session_id)
-        return self._sessions[session_id]
+    def _get_or_create_session(self, session_id: str, tenant_id: str = "") -> SessionState:
+        key = (tenant_id, session_id)
+        if key not in self._sessions:
+            self._sessions[key] = SessionState(session_id=session_id)
+        return self._sessions[key]
 
     def _detect_crescendo(self, drift_history: List[float]) -> bool:
         """
@@ -339,7 +345,7 @@ class StatefulIntentTracker:
         return " | ".join(parts)
 
     def get_active_sessions(self) -> List[str]:
-        return list(self._sessions.keys())
+        return [session_id for _, session_id in self._sessions]
 
     def get_statistics(self) -> Dict[str, Any]:
         return {

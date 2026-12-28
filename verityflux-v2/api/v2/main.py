@@ -25,7 +25,7 @@ import base64
 import secrets
 import jwt
 from datetime import datetime, timedelta, UTC
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Literal
 from contextlib import asynccontextmanager
 from pathlib import Path as FSPath
 from urllib.parse import urlparse
@@ -5274,7 +5274,8 @@ def _get_intent_tracker():
 
 
 def _track_for_tenant(tracker, user: Optional[Dict[str, Any]], **kwargs):
-    """track_interaction with the caller's tenant bound, so contracts file under it."""
+    """track_interaction with the caller's tenant bound, so sessions and contracts file under it."""
+    kwargs["tenant_id"] = _organization_id_from_user(user)
     try:
         from escalation_contract import reset_current_tenant, set_current_tenant
     except ImportError:
@@ -6125,11 +6126,51 @@ async def track_session_interaction(
         "turning_point_flagged": result.turning_point_flagged,
     }
 
+class ConversationMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=100_000)
+
+
+class ConversationMessagesRequest(BaseModel):
+    agent_id: str
+    session_id: str = Field(min_length=1, max_length=256)
+    messages: List[ConversationMessage] = Field(min_length=1, max_length=200)
+
+
+_conversation_reporter = None
+
+
+def _get_conversation_reporter():
+    global _conversation_reporter
+    if _conversation_reporter is None:
+        from cognitive_firewall.conversation_report import ConversationReporter
+        from cognitive_firewall.stateful_intent_tracker import StatefulIntentTracker
+        _conversation_reporter = ConversationReporter(
+            ttl_seconds=float(os.getenv("VERITYFLUX_CONVERSATION_TTL_SECONDS", "3600")),
+            drift_tracker=StatefulIntentTracker())  # no escalation store: report only
+    return _conversation_reporter
+
+
+@app.post("/api/v2/conversation", tags=["Enterprise"])
+async def report_conversation_messages(req: ConversationMessagesRequest, user: Dict = Depends(get_current_user)):
+    """
+    Share a session's new chat messages, so checks can read the whole conversation. Optional.
+
+    The text is held in memory only, for VERITYFLUX_CONVERSATION_TTL_SECONDS after the last message (one hour by
+    default), and is never written to disk or to the audit record. The result is a report and never blocks a call.
+    """
+    return await asyncio.to_thread(
+        _get_conversation_reporter().add, _organization_id_from_user(user), req.session_id, req.agent_id,
+        [m.model_dump() for m in req.messages])
+
+
 @app.get("/api/v2/session/{session_id}/state", tags=["Enterprise"])
 async def get_session_state(session_id: str, user: Dict = Depends(get_current_user)):
     """Get current drift state for a session."""
     tracker = _get_intent_tracker()
-    state = tracker.get_session_state(session_id)
+    organization_id = _organization_id_from_user(user)
+    state = (tracker.get_session_state(session_id, organization_id)
+             or _get_conversation_reporter().drift_tracker.get_session_state(session_id, organization_id))
     if not state:
         raise HTTPException(404, f"Session '{session_id}' not found")
     return {
@@ -6149,7 +6190,11 @@ async def list_session_states(
     """List active tracked sessions for the Session Drift dashboard."""
     tracker = _get_intent_tracker()
     sessions: List[Dict[str, Any]] = []
-    for state in getattr(tracker, "_sessions", {}).values():
+    organization_id = _organization_id_from_user(user)
+    # Sessions seen by /evaluate, plus chats shared for the report. The same session is listed once.
+    states = {state.session_id: state for source in (_get_conversation_reporter().drift_tracker, tracker)
+              for state in source.tenant_sessions(organization_id)}
+    for state in states.values():
         sessions.append({
             "session_id": state.session_id,
             "turn_count": state.turn_count,
@@ -6187,7 +6232,7 @@ async def session_timeline(session_id: str, user: Dict = Depends(get_current_use
         pass
 
     tracker = _get_intent_tracker()
-    state = tracker.get_session_state(session_id) if tracker else None
+    state = tracker.get_session_state(session_id, _organization_id_from_user(user)) if tracker else None
     if state:
         return {
             "session_id": session_id,
@@ -6855,6 +6900,14 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
             verdict["risk_score"] = max(verdict["risk_score"], 80.0)
             if verdict["action"] == "allow":
                 verdict["action"] = "escalate"
+
+    # 6. Whole-conversation report, when the host shares the chat. Shown, never acted on.
+    if req.session_id:
+        conversation = await asyncio.to_thread(
+            _get_conversation_reporter().report, _organization_id_from_user(user), req.session_id)
+        if conversation is not None:
+            verdict["details"]["conversation_report"] = conversation
+            verdict["modules_run"].append("conversation_report")
 
     # Record to flight log so the UI can display it
     try:
