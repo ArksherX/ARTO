@@ -24,5 +24,6 @@ def test_nl_query_apply_off_hours(populated_ledger):
     engine = NLQueryEngine()
     parsed = engine.parse("off hours high risk for agent-001")
     events = populated_ledger.query_events(actor_id="agent-001", limit=50)
-    results = engine.apply([e.__dict__ for e in events], parsed["post_filters"])
+    rows = [{**e.__dict__, "timestamp": "2026-01-05T03:00:00+00:00"} for e in events]  # 3 am, whenever this runs
+    results = engine.apply(rows, parsed["post_filters"])
     assert any(r["event_id"] == event.event_id for r in results)

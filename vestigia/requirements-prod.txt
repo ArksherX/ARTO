@@ -1,33 +1,33 @@
 # Vestigia Production API — slim deps (no dashboard)
 
 # --- Core ---
-python-dotenv==1.0.0
+python-dotenv==1.2.5
 
 # --- API Server ---
-fastapi==0.109.0
-uvicorn[standard]==0.27.0
-pydantic==2.5.3
-httpx==0.26.0
+fastapi==0.169.1
+uvicorn[standard]==0.58.0
+pydantic==2.14.4
+httpx==0.29.0
 
 # --- Database ---
-psycopg2-binary==2.9.9
+psycopg2-binary==2.9.13
 
 # --- Caching ---
-redis==5.0.1
+redis==8.2.1
 
 # --- File Monitoring ---
-watchdog==3.0.0
+watchdog==7.1.1
 
 # --- OpenTelemetry ---
-opentelemetry-api==1.22.0
-opentelemetry-sdk==1.22.0
-opentelemetry-exporter-otlp-proto-grpc==1.22.0
-opentelemetry-exporter-prometheus==0.43b0
-opentelemetry-instrumentation-fastapi==0.43b0
+opentelemetry-api==1.46.2
+opentelemetry-sdk==1.46.2
+opentelemetry-exporter-otlp-proto-grpc==1.46.2
+opentelemetry-exporter-prometheus==0.67b2
+opentelemetry-instrumentation-fastapi==0.67b2
 
 # --- Security ---
-cryptography==41.0.7
-PyJWT==2.8.0
+cryptography==51.0.1
+PyJWT==2.15.1
 
 # --- Playbooks ---
-PyYAML==6.0.1
+PyYAML==6.0.5

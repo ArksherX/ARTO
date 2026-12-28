@@ -1063,7 +1063,9 @@ class VestigiaLedger:
                         flat_entry['evidence'] = flat_entry['evidence'].get('summary', str(entry['evidence']))
                     flattened.append(flat_entry)
                 
-                writer = csv.DictWriter(f, fieldnames=flattened[0].keys())
+                # Entries gained fields over time, so the header is every field any entry has
+                fields = list(dict.fromkeys(k for entry in flattened for k in entry))
+                writer = csv.DictWriter(f, fieldnames=fields, restval="")
                 writer.writeheader()
                 writer.writerows(flattened)
         

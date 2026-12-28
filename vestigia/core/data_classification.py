@@ -48,7 +48,7 @@ _DEFAULT_PATTERNS: List[Tuple[str, str, ClassificationLevel]] = [
     ("phone_us", r"\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b", ClassificationLevel.CONFIDENTIAL),
     ("ssn", r"\b\d{3}-\d{2}-\d{4}\b", ClassificationLevel.RESTRICTED),
     ("credit_card", r"\b(?:\d[ -]*?){13,19}\b", ClassificationLevel.RESTRICTED),
-    ("api_key", r"\b(?:sk_|pk_|api_|key_|bearer\s+)[a-zA-Z0-9_\-]{16,}\b", ClassificationLevel.RESTRICTED),
+    ("api_key", r"\b(?:(?:sk[_-]|pk_|api_|key_|gh[pousr]_|bearer\s+)[a-zA-Z0-9_\-]{16,}|AKIA[0-9A-Z]{16})\b", ClassificationLevel.RESTRICTED),
     ("ipv4", r"\b(?:\d{1,3}\.){3}\d{1,3}\b", ClassificationLevel.INTERNAL),
     ("ipv6", r"\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b", ClassificationLevel.INTERNAL),
     ("jwt", r"\beyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\b", ClassificationLevel.RESTRICTED),

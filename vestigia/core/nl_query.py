@@ -13,7 +13,7 @@ from typing import Dict, Any, List, Optional
 
 class NLQueryEngine:
     def __init__(self):
-        self._agent_re = re.compile(r"(agent|actor)\s+([a-zA-Z0-9_\-]+)", re.IGNORECASE)
+        self._agent_re = re.compile(r"\b(?:(?:agent|actor)\s+([a-zA-Z0-9_\-]+)|((?:agent|actor)[-_][a-zA-Z0-9_\-]+))", re.IGNORECASE)
 
     def parse(self, query: str) -> Dict[str, Any]:
         q = query.lower()
@@ -22,7 +22,7 @@ class NLQueryEngine:
 
         match = self._agent_re.search(q)
         if match:
-            filters["actor_id"] = match.group(2)
+            filters["actor_id"] = match.group(1) or match.group(2)
 
         if "blocked" in q:
             filters["status"] = "BLOCKED"
