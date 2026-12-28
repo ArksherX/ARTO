@@ -10,12 +10,12 @@ const short = (h: unknown) => {
   return s.length > 10 ? `${s.slice(0, 4)}…${s.slice(-4)}` : s;
 };
 
-export function useVestigiaEvents(limit = 25) {
+export function useVestigiaEvents(limit = 25, showAll = false) {
   return useQuery<Sourced<LedgerEvent[]>>({
-    queryKey: ["vestigia", "events", limit],
+    queryKey: ["vestigia", "events", limit, showAll],
     queryFn: async () => {
       try {
-        const r = await (vestigia as any).GET("/events");
+        const r = await (vestigia as any).GET("/events", { params: { query: { limit, hide_routine_requests: !showAll } } });
         if (r.error) throw r.error;
         const raw: any[] = (r.data as any)?.events ?? (r.data as any)?.items ?? [];
         const rows: LedgerEvent[] = raw.slice(0, limit).map((e) => ({

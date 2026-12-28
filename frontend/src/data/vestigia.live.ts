@@ -12,19 +12,19 @@ const short = (h: unknown): string => {
   const s = String(h ?? "");
   return s.length > 10 ? `${s.slice(0, 4)}…${s.slice(-4)}` : s;
 };
-async function get(path: string): Promise<any> {
-  const r = await (vestigia as any).GET(path);
+async function get(path: string, query?: Record<string, unknown>): Promise<any> {
+  const r = await (vestigia as any).GET(path, { params: { query } });
   if (r.error) throw r.error;
   return r.data;
 }
 
-export function useVestigia() {
+export function useVestigia(showAll = false) {
   return useQuery<Sourced<VestigiaModel>>({
-    queryKey: ["vestigia"],
+    queryKey: ["vestigia", "dashboard", showAll],
     queryFn: async () => {
       try {
         const [integ, evq, stats, health] = await Promise.allSettled([
-          get("/integrity"), get("/events"), get("/statistics"), get("/health"),
+          get("/integrity"), get("/events", { hide_routine_requests: !showAll }), get("/statistics"), get("/health"),
         ]);
         const iv = integ.status === "fulfilled" ? (integ.value as any) : null;
         const ev = evq.status === "fulfilled" ? (evq.value as any) : null;

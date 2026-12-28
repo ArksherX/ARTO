@@ -12,6 +12,11 @@ function service(target: string, prefix: string, auth?: Auth): ProxyOptions {
   return {
     target,
     changeOrigin: true,
+    // This proxy adds credentials, so another website open in the same browser must not be able to use it.
+    bypass: (req) => {
+      const site = req.headers["sec-fetch-site"];
+      return site && site !== "same-origin" && site !== "none" ? false : undefined;
+    },
     rewrite: (p) => p.replace(new RegExp(`^${prefix}`), ""),
     configure: (proxy) => {
       proxy.on("proxyReq", (proxyReq) => {

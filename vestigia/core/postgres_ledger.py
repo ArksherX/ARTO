@@ -537,11 +537,14 @@ class PostgresLedger:
         end_date: Optional[datetime] = None,
         severity: Optional[str] = None,
         limit: int = 100,
+        hide_routine_requests: bool = False,
     ) -> List[VestigiaEvent]:
         """Query events with optional filters, newest first."""
 
         if self._fallback is not None:
             return self._fallback.query_events(
+                tenant_id=tenant_id,
+                hide_routine_requests=hide_routine_requests,
                 actor_id=actor_id,
                 action_type=action_type,
                 status=status,
@@ -556,6 +559,9 @@ class PostgresLedger:
         if tenant_id is not None:
             clauses.append("tenant_id = %s")
             params.append(tenant_id)
+
+        if hide_routine_requests:
+            clauses.append("NOT (actor_id = 'api_server' AND action_type = 'API_REQUEST' AND status = 'SUCCESS')")
 
         if actor_id is not None:
             clauses.append("actor_id ILIKE %s")

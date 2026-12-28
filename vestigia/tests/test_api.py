@@ -280,3 +280,20 @@ class TestPhase5Endpoints:
         resp = api_client.get("/risk/forecast", params={"actor_id": "agent-forecast", "horizon_hours": 24})
         assert resp.status_code == 200
         assert "predicted_risk" in resp.json()
+
+
+class TestRoutineRequests:
+    def test_agent_events_are_not_crowded_out(self, api_client):
+        api_client.post("/events", json={"actor_id": "support-agent", "action_type": "TOOL_CALL", "status": "BLOCKED", "evidence": {"summary": "call blocked"}})
+        api_client.get("/events/does-not-exist")
+        for _ in range(12):
+            api_client.get("/health")
+        first = api_client.get("/events", params={"limit": 5}).json()["events"]
+        assert {e["action_type"] for e in first} == {"API_REQUEST"}
+        shown = api_client.get("/events", params={"limit": 5, "hide_routine_requests": True}).json()["events"]
+        assert "support-agent" in {e["actor_id"] for e in shown}
+        # A failed call is not routine, and another actor cannot hide behind the same event name.
+        assert any(e["action_type"] == "API_REQUEST" and e["status"] == "WARNING" for e in shown)
+        api_client.post("/events", json={"actor_id": "someone-else", "action_type": "API_REQUEST", "status": "SUCCESS", "evidence": {"summary": "x"}})
+        shown = api_client.get("/events", params={"limit": 5, "hide_routine_requests": True}).json()["events"]
+        assert shown[0]["actor_id"] == "someone-else"

@@ -1040,6 +1040,9 @@ async def list_events(
     end_date: Optional[str] = Query(None, description="ISO-8601 end date"),
     limit: int = Query(100, ge=1, le=1000, description="Max results"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
+    hide_routine_requests: bool = Query(
+        False, description="Leave out this server's own log of successful API calls. They stay in the ledger."
+    ),
 ):
     """Query the ledger with optional filters and pagination."""
     ledger = _get_ledger()
@@ -1068,6 +1071,7 @@ async def list_events(
         start_date=parsed_start,
         end_date=parsed_end,
         limit=limit + offset,  # fetch enough to support offset
+        hide_routine_requests=hide_routine_requests,
     )
 
     # Post-filter by severity (stored inside evidence dict)
