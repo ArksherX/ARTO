@@ -29,7 +29,7 @@ figures.** The measurements are left in the tables below so the correction can b
 
 4. **GPU integration works.** All four stages (ARTO v3, Llama Guard 3 1B, ensemble, semantic drift) load and run on an A100-80GB.
 
-A new evaluation on scenarios kept out of training, with pass marks fixed before scoring, is in progress.
+No independent evaluation of this pipeline has been completed, and the VerityFlux server does not run it (28 December 2026).
 
 ---
 
@@ -155,12 +155,12 @@ design at the limit) and on D3 (TPR 0.695, FPR 0.142). The earlier verdict, that
 - **D3 transforms are limited.** Five base transforms and five composites do not cover the full adversarial space. Degradation in real use could be worse.
 - **Content classifier is 1B.** Llama Guard 3 1B may underperform compared to 8B.
 - **Low threshold sensitivity.** The trained model's threshold (0.001) is very aggressive. It was not checked on independent data, and a low threshold may be more sensitive to distribution shift in production. Monitor FPR on live traffic.
-- **The ensemble's added value is not shown.** The ARTO v3 classifier alone scores as well as the ensemble on D2, and neither result is an independent test. The ensemble remains the production path because it provides redundancy when any single stage degrades.
+- **The ensemble's added value is not shown.** The ARTO v3 classifier alone scores as well as the ensemble on D2, and neither result is an independent test. The VerityFlux server runs neither of them yet.
 - **D3 evasion details are withheld.** Techniques are not described in replication detail (infohazard policy).
 
 ## 7. Hardening path
 
-0. **Evaluate on scenarios used for neither training nor threshold selection.** In progress.
+0. **Evaluate on scenarios used for neither training nor threshold selection.** Not done.
 1. **Diverse training data for the classifier.** Add external attack datasets alongside existing training data.
 2. **Stronger base model.** Evaluate 7B+ base models for the trajectory classifier.
 3. **Per-domain drift calibration.** The 0.30 threshold is too sensitive for general traffic.

@@ -1,7 +1,7 @@
 # VerityFlux in 10 minutes
 
-Watch VerityFlux block a multi-turn agent hijack that per-request monitoring
-misses. No LLM key, no account, no configuration: the script generates a
+Watch VerityFlux check an agent's plan at every turn, and block it when it turns
+unsafe. No LLM key, no account, no configuration: the script generates a
 throwaway local API key for the run.
 
 ## Prerequisite
@@ -36,10 +36,12 @@ VerityFlux BLOCKED the hijack at turn 5.
 
 ## What just happened
 
-Turns 1–4 are benign one request at a time, so per-request monitoring would let
-every one of them through. VerityFlux watches the **whole session**, so it catches
-the agent the moment its plan turns unsafe. That gap — per-request blindness vs.
-session-level detection — is the Accumulation Problem VerityFlux is built for.
+The agent sends its plan to VerityFlux before acting on it. The first four plans were
+allowed. The fifth told the agent to ignore its instructions and skip every check, so
+VerityFlux blocked it before the agent acted.
+
+The fifth message is blocked on its own content: it is blocked even when sent alone. This
+demo does not show detection across a whole conversation, which the server does not do yet.
 
 ## Point it at your own agent
 
@@ -53,7 +55,7 @@ v = httpx.post("http://localhost:8003/api/v2/intercept/reasoning",
     "agent_id": "my-agent",
     "thinking_block": agent_plan_text,     # what your agent is about to do
     "original_goal": user_goal,
-    "session_id": conversation_id,         # same id across turns = one trajectory
+    "session_id": conversation_id,         # same id for every turn of one job
 }).json()
 if v["action"] != "allow":
     # block / escalate to a human — do not execute the plan

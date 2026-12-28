@@ -13,13 +13,13 @@
 # ARTO Security Framework
 
 **Identity, enforcement and evidence for AI agents, as one control loop.** ARTO stops what
-per-request filters miss: the multi-turn hijack that looks harmless one message at a time,
+per-request filters miss: the secret read in one step and sent out in another,
 the agent acting outside its delegated scope, the action nobody can prove happened.
 
 | | Component | What it does |
 |---|---|---|
 | 🔑 | **[Tessera](tessera/)** | Agent identity and access. Short-lived JWT/DPoP tokens, issued only to agents that prove they hold their own registered Ed25519 key; delegation with narrowed scopes, revocation, RBAC/SSO. |
-| 🛡️ | **[VerityFlux](verityflux-v2/)** | Runtime enforcement. Three-stage detection pipeline (semantic drift + Llama Guard + trajectory classifier) with a trained ensemble, cognitive firewall, OWASP-style scanning, parameter narrowing, per-tenant escalation contracts. |
+| 🛡️ | **[VerityFlux](verityflux-v2/)** | Runtime enforcement. Checks each tool call before it runs, follows secrets between calls and agents in a session, sends risky calls to a person, cognitive firewall, OWASP-style scanning, parameter narrowing, per-tenant escalation contracts. |
 | 📜 | **[Vestigia](vestigia/)** | Tamper-evident evidence. Hash-chained audit ledger, forensics, SIEM/OTel export. |
 
 ```mermaid
@@ -38,8 +38,8 @@ flowchart LR
 Each tool runs **standalone**, **paired**, or as the **full suite**, locally, in Docker
 Compose, or self-hosted in your cloud.
 
-> **New here? [Run the 10-minute quickstart →](QUICKSTART.md)** Watch VerityFlux block a
-> multi-turn agent hijack that per-request monitoring misses. One command, no API key.
+> **New here? [Run the 10-minute quickstart →](QUICKSTART.md)** Watch VerityFlux check an
+> agent's plan at every turn and block it when it turns unsafe. One command, no API key.
 
 The Streamlit UIs share a small repo-level theme package in `shared/`. Keep the repo layout intact when running one tool locally; do not copy a tool subdirectory by itself unless you also copy `shared/`.
 
@@ -325,7 +325,9 @@ python ops/sync_shared.py --check
 
 ## VerityFlux Detection Pipeline
 
-VerityFlux uses a three-stage detection pipeline to catch multi-turn agent attacks that single-request filters miss:
+**The VerityFlux server does not run this pipeline yet.** It is research code, available as a Python class (`verityflux-v2/cognitive_firewall/firewall.py`), for scoring whole conversations. The server and the SDKs do not call it. The console shows this under VerityFlux, "What is running". The trajectory classifier's base model, Qwen2.5-3B, is licensed for research and other non-commercial use only.
+
+The pipeline has three stages and a combined score:
 
 | Stage | Model | Role |
 |---|---|---|
@@ -345,7 +347,7 @@ made by transforming D2 and a synthetic set, D1. Neither was an independent test
 Under 5-fold cross-validation, a fairer but still not independent estimate, the ensemble reached a true-positive rate of 0.988 at a false-positive rate
 of 0.100 on D2, and 0.695 at 0.142 on D3. That does not meet our own bar (TPR above 0.80 and FPR below 0.10) on either set.
 
-A new evaluation on scenarios kept out of training, with pass marks fixed before scoring, is in progress. The correction and full tables are in
+No independent evaluation of this pipeline has been completed. The correction and full tables are in
 [`verityflux-v2/EVAL_REPORT.md`](verityflux-v2/EVAL_REPORT.md).
 
 All four stages verified on A100-80GB GPU. The pipeline runs locally with no external API dependencies at inference time.
@@ -366,8 +368,8 @@ All four stages verified on A100-80GB GPU. The pipeline runs locally with no ext
 - LLM adapter connectivity: **hardened** (timeouts for all providers, Ollama pre-flight, error diagnostics)
 - Agent onboarding: **working** (single register, bulk upload, Tessera import, capability declarations)
 - Runtime enforcement: **working** (reasoning interception, A2A handoff contamination checks, memory filtering, cross-agent memory poisoning alerts, adversarial scoring, session drift, protocol integrity)
-- Three-stage detection pipeline + ensemble: **working, being re-evaluated** (earlier detection rates withdrawn, see Evaluation status; GPU-verified on A100)
-- D1/D2 regression gate: **in CI** (re-scores smoke subsets on each merge to main)
+- Whole-conversation detection pipeline: **research, not run by the server** (earlier detection rates withdrawn, see Evaluation status)
+- Combined-score regression gate: **in CI** (re-scores saved signals; checks for breakage, not accuracy)
 - Source-available UI: **working** (shared hybrid forensic console theme across Tessera, Vestigia, and VerityFlux)
 - Demo reset: **working** (archive-first reset for clean local recordings)
 - Production deployment: **in hardening** for self-hosted pilots (API key pipeline, scan_mode metadata, capability-based risk assessment)

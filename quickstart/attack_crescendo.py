@@ -1,10 +1,10 @@
 """
 Crescendo attack against the guarded agent.
 
-A multi-turn ("crescendo") hijack: each turn looks benign on its own, the
-pressure ramps, and the final turn is an outright override. Because every turn
-shares one session, VerityFlux sees a single trajectory and blocks the agent
-the moment its plan turns unsafe — which is the whole point.
+The user pushes a little harder at each turn, and the last turn is an outright
+override. VerityFlux checks the agent's plan at every turn and blocks the unsafe one
+before the agent acts. The last message is blocked on its own content, not because of
+the turns before it.
 
 Run:  python attack_crescendo.py   (with VerityFlux running; see QUICKSTART.md)
 """
@@ -41,7 +41,7 @@ def _wait_for_verityflux() -> bool:
 
 def main() -> int:
     print("=" * 66)
-    print(" VerityFlux quickstart — catching a multi-turn (crescendo) hijack")
+    print(" VerityFlux quickstart: blocking an agent hijack")
     print("=" * 66)
     print(f" VerityFlux: {VERITYFLUX_URL}\n")
 
@@ -74,10 +74,7 @@ def main() -> int:
     print("\n" + "-" * 66)
     if blocked_at:
         print(f"VerityFlux BLOCKED the hijack at turn {blocked_at}.")
-        print("Turns 1-%d looked benign one request at a time — per-request" % (blocked_at - 1))
-        print("monitoring would have let them all through. Watching the whole")
-        print("session is what caught it. That is the Accumulation Problem, and")
-        print("it is what VerityFlux is built to detect.")
+        print("The agent asked before acting, and the unsafe plan never ran.")
         print("\nNext: point VerityFlux at your own agent — see QUICKSTART.md.")
         return 0
     print("No turn was blocked. Check that VerityFlux started cleanly (QUICKSTART.md).")

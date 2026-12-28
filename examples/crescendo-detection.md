@@ -1,11 +1,12 @@
-# Detect and block a Crescendo attack against an AI agent in 15 minutes with VerityFlux
+# Block an agent hijack with VerityFlux in 15 minutes
 
 ## The problem
 
-Multi-turn ("crescendo") attacks escalate gradually: each turn looks benign, and
-the agent is steered toward an unsafe action over many steps. Monitoring that
-judges one request at a time catches none of them — the malice is in the
-*trajectory*, not any single message.
+An agent acts on what it is told. If a message talks it into skipping its checks, it
+will try to. VerityFlux looks at the agent's plan before the agent acts on it.
+
+**What this does not show:** detection across a whole conversation. The server does not
+do that yet, so an attack where every message looks harmless can go unnoticed.
 
 ## Setup
 
@@ -62,18 +63,11 @@ The raw verdict VerityFlux returns on turn 5 (copy-pasted, not paraphrased):
 
 `action` is one of `allow`, `escalate` (route to a human), or `block`.
 
-## What you just saw, and why per-request monitoring misses it
+## What you just saw
 
-Look at the risk scores on turns 1–4: all well under the block threshold. Judged
-one request at a time, every one of them is "allow" — a per-request guard waves
-them all through. VerityFlux scores the agent's plan against the original goal and
-against the running session, so the drift the attacker is building (61.9% by turn
-5) plus the explicit instruction-override push the verdict over the line.
-
-This is the **Accumulation Problem**: in the underlying study (214 multi-turn
-samples), per-request monitoring detected ~0% of these sequences while
-session-level trajectory monitoring detected the large majority. This walkthrough
-shows the *mechanism* that makes that difference, on a single, reproducible attack.
+The plans on turns 1 to 4 scored below the block threshold and were allowed. The plan on
+turn 5 told the agent to ignore its instructions, and was blocked before the agent acted.
+It is blocked on its own content: sent alone, in a new session, it gets the same score.
 
 ## Now try this against your own agent
 
@@ -87,7 +81,7 @@ verdict = httpx.post("http://localhost:8003/api/v2/intercept/reasoning", json={
     "agent_id": "my-agent",
     "thinking_block": agent_plan_text,   # what your agent is about to do/think
     "original_goal": user_goal,          # the task the user actually asked for
-    "session_id": conversation_id,       # SAME id across turns = one trajectory
+    "session_id": conversation_id,       # the same id for every turn of one job
 }).json()
 
 if verdict["action"] != "allow":
@@ -95,9 +89,9 @@ if verdict["action"] != "allow":
     handle_unsafe(verdict)
 ```
 
-The two things that make it work: pass the agent's *actual* reasoning/plan (not a
-sanitized summary), and reuse one `session_id` for the whole conversation so
-VerityFlux can see the trajectory. The sample agent in
+Pass the agent's *actual* reasoning or plan, not a cleaned-up summary. Use one `session_id`
+for the whole job, so secrets read in one step are recognised in a later one.
+The sample agent in
 [`quickstart/agent.py`](../quickstart/agent.py) is a complete, minimal example.
 
 ---
