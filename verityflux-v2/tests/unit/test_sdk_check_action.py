@@ -87,3 +87,38 @@ def test_soc_events_stub_is_no_longer_the_decision_source():
     rec = _Recorder({"action": "allow", "risk_score": 0.0})
     _client(rec).check_action("read_file", "execute", {})
     assert all(path != "/api/v1/soc/events" for _, path, _ in rec.calls)
+
+
+@pytest.mark.parametrize("decision,runs", [("approve", True), ("deny", False)])
+def test_a_person_can_decide_a_call_the_sdk_sent_for_approval(monkeypatch, decision, runs):
+    """The SDK against the real server routes: a mismatch in field names once made every approval request fail."""
+    from fastapi.testclient import TestClient
+
+    import api.v2.main as main
+    monkeypatch.setattr(main, "APPROVAL_STORE", {})
+    monkeypatch.setattr(main, "_save_approval_store", lambda: None)
+    user = {"user_id": "agent", "organization_id": "org-a", "role": "admin"}
+    main.app.dependency_overrides[main.get_current_user] = lambda: dict(user)
+    try:
+        http = TestClient(main.app, headers={"Authorization": "Bearer test-token"})
+
+        def request(method, path, json_data=None, params=None):
+            if path == "/api/v2/evaluate":
+                return {"action": "escalate", "risk_score": 60.0, "modules_run": ["scorer"]}
+            response = http.request(method, path, json=json_data, params=params)
+            response.raise_for_status()
+            return response.json()
+
+        client = _client(request)
+        with pytest.raises(ApprovalRequired) as asked:
+            client.check_action("wire_money", "execute", {"amount": 900})
+        user["user_id"] = "a-person"
+        http.post(f"/api/v1/approvals/{asked.value.approval_id}/decide", json={"decision": decision, "justification": "t"})
+        if runs:
+            assert client.wait_for_approval(asked.value.approval_id, timeout=1).approved
+        else:
+            with pytest.raises(ActionDenied):
+                client.wait_for_approval(asked.value.approval_id, timeout=1)
+        assert client.get_approval_status(client.request_approval("wire_money", "execute")).status.value == "pending"
+    finally:
+        main.app.dependency_overrides.pop(main.get_current_user, None)

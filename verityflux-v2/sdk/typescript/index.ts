@@ -34,6 +34,8 @@ export interface VerityFluxConfig {
   apiKey?: string;
   agentId?: string;
   agentName?: string;
+  /** One per job. Needed to follow secret data from one call to the next. */
+  sessionId?: string;
   timeout?: number;
   autoRegister?: boolean;
 }
@@ -65,7 +67,7 @@ export interface ApprovalRequest {
 
 export interface ApprovalResult {
   id: string;
-  status: 'pending' | 'approved' | 'denied' | 'expired' | 'auto_approved' | 'auto_denied';
+  status: 'pending' | 'approved' | 'denied' | 'expired' | 'auto_approved' | 'auto_denied' | 'escalated' | 'cancelled';
   approved: boolean;
   decidedBy?: string;
   justification?: string;
@@ -149,6 +151,8 @@ export class VerityFluxClient {
   private agentId?: string;
   private agentName: string;
   private timeout: number;
+  private sessionId?: string;
+  private registering?: Promise<void>;
   
   constructor(config: VerityFluxConfig) {
     this.baseUrl = config.baseUrl.replace(/\/$/, '');
@@ -156,9 +160,10 @@ export class VerityFluxClient {
     this.agentId = config.agentId;
     this.agentName = config.agentName || 'js-sdk-agent';
     this.timeout = config.timeout || 30000;
+    this.sessionId = config.sessionId;
     
     if (config.autoRegister !== false && !config.agentId) {
-      this.autoRegister().catch(err => {
+      this.registering = this.autoRegister().catch(err => {
         console.warn('Auto-registration failed:', err.message);
       });
     }
@@ -231,6 +236,15 @@ export class VerityFluxClient {
     this.agentId = result.id;
   }
   
+  /** Wait for the registration started by the constructor, so the first call does not race it. */
+  private async registered(): Promise<string> {
+    if (!this.agentId) await this.registering;
+    if (!this.agentId) {
+      throw new VerityFluxError('Agent not registered');
+    }
+    return this.agentId;
+  }
+
   async registerAgent(registration: AgentRegistration): Promise<Agent> {
     const result = await this.request<Agent>('POST', '/api/v1/soc/agents', {
       name: registration.name,
@@ -248,18 +262,14 @@ export class VerityFluxClient {
   }
   
   async heartbeat(): Promise<void> {
-    if (!this.agentId) {
-      throw new VerityFluxError('Agent not registered');
-    }
-    
+    await this.registered();
+
     await this.request('POST', `/api/v1/soc/agents/${this.agentId}/heartbeat`);
   }
   
   async getAgentStatus(): Promise<Agent> {
-    if (!this.agentId) {
-      throw new VerityFluxError('Agent not registered');
-    }
-    
+    await this.registered();
+
     return await this.request<Agent>('GET', `/api/v1/soc/agents/${this.agentId}`);
   }
   
@@ -271,10 +281,8 @@ export class VerityFluxClient {
     // Uses the firewall verdict endpoint and fails closed. This previously posted to
     // /api/v1/soc/events, a stub that never raises an alert, so every action was approved
     // without evaluation. Network/HTTP errors propagate: no verdict, no tool run.
-    if (!this.agentId) {
-      throw new VerityFluxError('Agent not registered');
-    }
-    const context: Record<string, any> = request.context || {};
+    await this.registered();
+    const context: Record<string, any> = { session_id: this.sessionId, ...(request.context || {}) };
     const body: Record<string, any> = {
       agent_id: this.agentId,
       tool_name: request.toolName,
@@ -310,15 +318,16 @@ export class VerityFluxClient {
           agent_id: this.agentId,
           agent_name: this.agentName,
           tool_name: request.toolName,
-          action: request.action,
+          action_type: request.action,
           parameters: request.parameters || {},
           risk_score: riskScore,
           risk_factors: [],
           violations: modules,
-          reasoning: ['Firewall verdict escalated for human review'],
+          reasoning_chain: ['Firewall verdict escalated for human review'],
+          session_id: context.session_id,
         });
       const status = String(approval?.status ?? '').toLowerCase();
-      if (status === 'approved') {
+      if (status === 'approved' || status === 'auto_approved') {
         return { decision: 'allow', approved: true, approvalId: approval.id, riskScore, riskLevel,
                  violations: [], recommendations: [] };
       }
@@ -332,20 +341,19 @@ export class VerityFluxClient {
 
   
   async requestApproval(request: ApprovalRequest): Promise<string> {
-    if (!this.agentId) {
-      throw new VerityFluxError('Agent not registered');
-    }
-    
+    await this.registered();
+
     const result = await this.request<{ id: string }>('POST', '/api/v1/approvals', {
       agent_id: this.agentId,
       agent_name: this.agentName,
       tool_name: request.toolName,
-      action: request.action,
+      action_type: request.action,
       parameters: request.parameters || {},
       risk_score: request.riskScore || 50,
       risk_factors: [],
       violations: [],
-      reasoning: request.reasoning || [],
+      reasoning_chain: request.reasoning || [],
+      session_id: this.sessionId,
     });
     
     return result.id;
@@ -380,7 +388,7 @@ export class VerityFluxClient {
     while (true) {
       const result = await this.getApprovalStatus(approvalId);
       
-      if (result.status !== 'pending') {
+      if (result.status !== 'pending' && result.status !== 'escalated') {
         if (result.approved) {
           return result;
         } else {
@@ -403,9 +411,7 @@ export class VerityFluxClient {
   /** Report a tool's result after it ran (feeds cross-agent taint tracking for the session). */
   async reportToolResult(toolName: string, parameters: Record<string, unknown>, result: unknown,
                          sessionId: string): Promise<{ observed: boolean; tainted_items_added: number }> {
-    if (!this.agentId) {
-      throw new VerityFluxError('Agent not registered');
-    }
+    await this.registered();
     return this.request('POST', '/api/v2/observe', {
       agent_id: this.agentId,
       session_id: sessionId,
@@ -416,10 +422,8 @@ export class VerityFluxClient {
   }
 
   async reportEvent(event: SecurityEvent): Promise<{ id: string }> {
-    if (!this.agentId) {
-      throw new VerityFluxError('Agent not registered');
-    }
-    
+    await this.registered();
+
     return await this.request<{ id: string }>('POST', '/api/v1/soc/events', {
       agent_id: this.agentId,
       agent_name: this.agentName,
@@ -448,27 +452,41 @@ export class VerityFluxClient {
       requireApproval?: boolean;
       autoWait?: boolean;
       timeout?: number;
+      pollInterval?: number;
     } = {}
   ): T {
     const client = this;
-    const { requireApproval = false, autoWait = true, timeout = 300000 } = options;
+    const { requireApproval = false, autoWait = true, timeout = 300000, pollInterval = 5000 } = options;
     
     return (async function(...args: unknown[]) {
+      // Every argument is sent in full: whatever is left out is not checked.
+      const parameters: Record<string, unknown> =
+        args.length === 1 && args[0] !== null && typeof args[0] === 'object' && !Array.isArray(args[0])
+          ? { ...(args[0] as Record<string, unknown>) }
+          : { args };
+      let approvalId: string | undefined;
+      let decided = false;
       try {
-        await client.checkAction({
-          toolName,
-          action: 'execute',
-          parameters: { args: JSON.stringify(args).slice(0, 500) },
-        });
+        decided = Boolean((await client.checkAction({ toolName, action: 'execute', parameters })).approvalId);
       } catch (error) {
-        if (error instanceof ApprovalRequired && autoWait) {
-          await client.waitForApproval(error.approvalId, timeout);
-        } else {
-          throw error;
+        if (!(error instanceof ApprovalRequired) || !autoWait) throw error;
+        approvalId = error.approvalId;
+      }
+      if (requireApproval && !approvalId && !decided) {
+        approvalId = await client.requestApproval({ toolName, action: 'execute', parameters });
+        if (!autoWait) throw new ApprovalRequired(approvalId);
+      }
+      if (approvalId) await client.waitForApproval(approvalId, timeout, pollInterval);
+
+      const result = await fn(...args);
+      if (client.sessionId) {
+        try {
+          await client.reportToolResult(toolName, parameters, result, client.sessionId);
+        } catch (error) {
+          console.warn('VerityFlux could not record the result:', (error as Error).message);
         }
       }
-      
-      return fn(...args);
+      return result;
     }) as T;
   }
   

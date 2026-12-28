@@ -1099,6 +1099,19 @@
         "title": "Body_quarantine_agent_api_v1_soc_agents__agent_id__quarantine_post",
         "type": "object"
       },
+      "Body_release_agent_api_v1_soc_agents__agent_id__release_post": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "Body_release_agent_api_v1_soc_agents__agent_id__release_post",
+        "type": "object"
+      },
       "Body_resolve_incident_api_v1_soc_incidents__incident_id__resolve_post": {
         "properties": {
           "remediation_steps": {
@@ -5653,6 +5666,65 @@
           }
         ],
         "summary": "Quarantine Agent",
+        "tags": [
+          "SOC"
+        ]
+      }
+    },
+    "/api/v1/soc/agents/{agent_id}/release": {
+      "post": {
+        "description": "Release a quarantined agent, so its calls are checked normally again",
+        "operationId": "release_agent_api_v1_soc_agents__agent_id__release_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_release_agent_api_v1_soc_agents__agent_id__release_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Release Agent",
         "tags": [
           "SOC"
         ]

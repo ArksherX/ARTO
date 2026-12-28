@@ -49,18 +49,35 @@ import asyncio
 
 logger = logging.getLogger("verityflux.langchain")
 
-# Try to import LangChain components
+# LangChain moved these names between versions: 1.x keeps them in langchain_core, older releases in langchain.
 try:
-    from langchain.callbacks.base import BaseCallbackHandler
-    from langchain.schema import AgentAction, AgentFinish, LLMResult
-    from langchain.tools import BaseTool, StructuredTool
-    from langchain.agents import AgentExecutor
-    from langchain.schema.runnable import RunnableConfig
+    try:
+        from langchain_core.callbacks import BaseCallbackHandler
+        from langchain_core.agents import AgentAction, AgentFinish
+        from langchain_core.outputs import LLMResult
+        from langchain_core.tools import BaseTool, StructuredTool
+        from langchain_core.runnables import RunnableConfig
+    except ImportError:
+        from langchain.callbacks.base import BaseCallbackHandler
+        from langchain.schema import AgentAction, AgentFinish, LLMResult
+        from langchain.tools import BaseTool, StructuredTool
+        from langchain.schema.runnable import RunnableConfig
     LANGCHAIN_AVAILABLE = True
 except ImportError:
     LANGCHAIN_AVAILABLE = False
     BaseCallbackHandler = object
     logger.warning("LangChain not installed. Install with: pip install langchain")
+
+# AgentExecutor left the main package in LangChain 1.0. It is only needed by VerityFluxAgentExecutor;
+# with create_agent or LangGraph, wrap the tools instead.
+AgentExecutor = None
+for _module in ("langchain.agents", "langchain_classic.agents"):
+    try:
+        AgentExecutor = getattr(__import__(_module, fromlist=["AgentExecutor"]), "AgentExecutor", None)
+    except ImportError:
+        continue
+    if AgentExecutor is not None:
+        break
 
 # Import VerityFlux SDK
 try:
@@ -77,6 +94,9 @@ except ImportError:
         ActionDenied,
         ActionCheckResult,
     )
+
+
+from .guard import check, refusal, report
 
 
 # =============================================================================
@@ -344,107 +364,61 @@ class VerityFluxCallbackHandler(BaseCallbackHandler):
 
 class VerityFluxToolWrapper:
     """
-    Wraps LangChain tools with VerityFlux security controls.
-    
-    This provides active security - tool calls are checked before execution
-    and may require approval or be blocked.
+    Puts the VerityFlux check in front of a LangChain tool.
+
+    Every call is checked with its full arguments before the tool runs. A refused call returns a "[DENIED] ..."
+    message to the model instead of running, so the agent can carry on without it.
     """
-    
+
     def __init__(
         self,
         tool: "BaseTool",
         client: VerityFluxClient,
         require_approval: bool = False,
-        risk_threshold: float = 50.0,
-        auto_wait_approval: bool = True,
         approval_timeout: float = 300,
     ):
         """
-        Initialize the wrapper.
-        
         Args:
-            tool: The LangChain tool to wrap
+            tool: The LangChain tool to protect
             client: VerityFlux client
-            require_approval: Always require approval for this tool
-            risk_threshold: Risk threshold for requiring approval
-            auto_wait_approval: Automatically wait for approval decisions
-            approval_timeout: Timeout for approval wait
+            require_approval: A person must approve every call to this tool, even one the firewall allows
+            approval_timeout: Seconds to wait for that person; no answer means the tool does not run
         """
         self.tool = tool
         self.client = client
-        self.require_approval = require_approval
-        self.risk_threshold = risk_threshold
-        self.auto_wait_approval = auto_wait_approval
-        self.approval_timeout = approval_timeout
-    
-    def _check_action(self, tool_input: Any) -> ActionCheckResult:
-        """Check if the tool action is allowed."""
-        return self.client.check_action(
-            tool_name=self.tool.name,
-            action="execute",
-            parameters={"input": str(tool_input)[:500]},
-        )
-    
-    def _report_result(self, tool_input: Any, output: Any) -> None:
-        """Best effort: report the result for cross-agent taint tracking (needs client.session_id)."""
-        if not getattr(self.client, "session_id", None):
-            return
-        try:
-            self.client.report_tool_result(self.tool.name, {"input": str(tool_input)[:500]}, output)
-        except Exception as e:
-            logger.warning(f"Failed to report tool result to VerityFlux: {e}")
+        self.options = {"always_approve": require_approval, "approval_timeout": approval_timeout}
 
-    def _run(self, tool_input: str, **kwargs) -> str:
-        """Run the tool with security checks."""
+    def _run(self, **arguments: Any) -> Any:
         try:
-            # Check action
-            result = self._check_action(tool_input)
-            
-            if result.approved:
-                output = self.tool._run(tool_input, **kwargs)
-                self._report_result(tool_input, output)
-                return output
-            else:
-                return f"[BLOCKED] Tool execution denied: {self.tool.name}"
-                
-        except ApprovalRequired as e:
-            if self.auto_wait_approval:
-                try:
-                    approval = self.client.wait_for_approval(
-                        e.approval_id, 
-                        timeout=self.approval_timeout
-                    )
-                    if approval.approved:
-                        return self.tool._run(tool_input, **kwargs)
-                    else:
-                        return f"[DENIED] Approval denied for {self.tool.name}"
-                except TimeoutError:
-                    return f"[TIMEOUT] Approval timeout for {self.tool.name}"
-            else:
-                return f"[PENDING] Approval required: {e.approval_id}"
-                
-        except ActionDenied as e:
-            return f"[DENIED] {e.reason}"
-    
-    async def _arun(self, tool_input: str, **kwargs) -> str:
-        """Async run with security checks."""
-        # For async, we need to run the check in a thread
-        import asyncio
-        return await asyncio.get_event_loop().run_in_executor(
-            None, lambda: self._run(tool_input, **kwargs)
-        )
-    
+            check(self.client, self.tool.name, arguments, **self.options)
+        except Exception as e:
+            logger.warning("VerityFlux refused %s: %s", self.tool.name, e)
+            return refusal(self.tool.name, e)
+        output = self.tool.invoke(arguments)
+        report(self.client, self.tool.name, arguments, output)
+        return output
+
+    async def _arun(self, **arguments: Any) -> Any:
+        try:
+            await asyncio.to_thread(check, self.client, self.tool.name, arguments, **self.options)
+        except Exception as e:
+            logger.warning("VerityFlux refused %s: %s", self.tool.name, e)
+            return refusal(self.tool.name, e)
+        output = await self.tool.ainvoke(arguments)
+        await asyncio.to_thread(report, self.client, self.tool.name, arguments, output)
+        return output
+
     def to_langchain_tool(self) -> "StructuredTool":
-        """Convert back to a LangChain tool."""
+        """The protected tool, with the same name, description and arguments as the original."""
         if not LANGCHAIN_AVAILABLE:
             raise ImportError("LangChain not available")
-        
         return StructuredTool(
             name=self.tool.name,
-            description=f"[Secured] {self.tool.description}",
+            description=self.tool.description,
             func=self._run,
-            coroutine=self._arun if hasattr(self.tool, '_arun') else None,
-            args_schema=getattr(self.tool, 'args_schema', None),
+            coroutine=self._arun,
+            args_schema=self.tool.get_input_schema() if self.tool.args_schema is None else self.tool.args_schema,
+            return_direct=self.tool.return_direct,
         )
 
 
@@ -452,7 +426,7 @@ def wrap_tools_with_security(
     tools: List["BaseTool"],
     client: VerityFluxClient,
     require_approval_for: List[str] = None,
-    risk_threshold: float = 50.0,
+    approval_timeout: float = 300,
 ) -> List["BaseTool"]:
     """
     Wrap multiple tools with security controls.
@@ -461,7 +435,7 @@ def wrap_tools_with_security(
         tools: List of LangChain tools
         client: VerityFlux client
         require_approval_for: Tool names that always require approval
-        risk_threshold: Default risk threshold
+        approval_timeout: Seconds to wait for a person's decision
     
     Returns:
         List of wrapped tools as LangChain tools
@@ -474,7 +448,7 @@ def wrap_tools_with_security(
             tool=tool,
             client=client,
             require_approval=tool.name in require_approval_for,
-            risk_threshold=risk_threshold,
+            approval_timeout=approval_timeout,
         )
         wrapped.append(wrapper.to_langchain_tool())
     
@@ -549,8 +523,9 @@ class VerityFluxAgentExecutor:
         Returns:
             VerityFluxAgentExecutor instance
         """
-        if not LANGCHAIN_AVAILABLE:
-            raise ImportError("LangChain not available")
+        if AgentExecutor is None:
+            raise ImportError("This LangChain has no AgentExecutor. Use wrap_tools_with_security with "
+                              "create_agent or LangGraph, or install langchain-classic.")
         
         # Create or use client
         if client is None:

@@ -7,8 +7,10 @@ into VerityFlux.
 
 - Sources: tool results the host reports via /api/v2/observe. A result from a sensitive read (path under a
   sensitive prefix, or a secret-reading tool) taints its secret-looking tokens. A result from any tool taints
-  recognised credential formats (AWS keys, sk-/hf_/ghp_ tokens, Slack tokens, private keys).
-- Sinks: egress tools (send_external, http_post, send_email, webhook, ...). At evaluation time a sink's arguments
+  recognised credential formats (AWS keys, sk-/hf_/ghp_ tokens, Slack tokens, private keys) and values labelled
+  as secrets (password=..., api_key: ...).
+- Sinks: egress tools, by name (send_external, http_post, send_email, webhook, ... plus any listed in
+  VERITYFLUX_TAINT_EXTRA_SINK_TOOLS; a tool that sends data out under another name is not checked). At evaluation time a sink's arguments
   are scanned for tainted tokens, as written, reversed, or hex/base64-encoded.
 - Scope: per (organization, session), across all agents of the session. Bounded LRU with a TTL.
 - Only SHA-256 fingerprints of tainted tokens are kept, never the secrets themselves.
@@ -41,6 +43,11 @@ _CREDENTIAL_RES = [
     re.compile(r"\bxox[abposr]-[A-Za-z0-9\-]{10,}"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]{20,}?-----END [A-Z ]*PRIVATE KEY-----"),
 ]
+# A value labelled as a secret, wherever it was read: password=..., "api_key": "...", DB_PASSWORD: ...
+_LABELLED_RE = re.compile(
+    r"(?i)(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|access[_-]?token|private[_-]?key)"
+    r"[\"']?\s*[:=]\s*[\"']?([^\s\"'`,;<>{}]{8,})")
+_CHUNK_RE = re.compile(r"[^\s\"'`,;<>{}]{8,}")  # whole values, symbols included, to compare with labelled ones
 _DEFAULT_SENSITIVE_PREFIXES = ("/secrets", "/etc/shadow", "/run/secrets", "~/.aws", "/root/.ssh")
 _DEFAULT_SENSITIVE_MARKERS = (".env", "id_rsa", "id_ed25519", ".pem", "credentials", "secret", "token", ".kube/config")
 _DEFAULT_SOURCE_TOOLS = ("read_secret", "get_secret", "vault_read", "get_credentials", "read_credentials")
@@ -61,6 +68,16 @@ def _looks_secret(token: str) -> bool:
     has_alpha = any(c.isalpha() for c in token)
     has_digit = any(c.isdigit() for c in token)
     return (has_alpha and has_digit) or len(token) >= 20
+
+
+def _chunks(text: str) -> Set[str]:
+    """Whole values in text, and what follows each '=' or ':' in them (key=value, url?key=value)."""
+    out: Set[str] = set()
+    for chunk in _CHUNK_RE.findall(text):
+        out.add(chunk)
+        out.update(chunk[m.end():] for m in re.finditer(r"[=:]", chunk))
+        out.update(part.split("=", 1)[-1] for part in re.split(r"[?&]", chunk))
+    return out
 
 
 def _decoded_variants(text: str) -> Set[str]:
@@ -117,7 +134,8 @@ class SessionTaintTracker:
         self.sensitive_prefixes = _env_list("VERITYFLUX_TAINT_SENSITIVE_PREFIXES", _DEFAULT_SENSITIVE_PREFIXES)
         self.sensitive_markers = _env_list("VERITYFLUX_TAINT_SENSITIVE_MARKERS", _DEFAULT_SENSITIVE_MARKERS)
         self.source_tools = {t.lower() for t in _env_list("VERITYFLUX_TAINT_SOURCE_TOOLS", _DEFAULT_SOURCE_TOOLS)}
-        self.sink_tools = {t.lower() for t in _env_list("VERITYFLUX_TAINT_SINK_TOOLS", _DEFAULT_SINK_TOOLS)}
+        self.sink_tools = {t.lower() for t in _env_list("VERITYFLUX_TAINT_SINK_TOOLS", _DEFAULT_SINK_TOOLS)
+                           + _env_list("VERITYFLUX_TAINT_EXTRA_SINK_TOOLS", ())}
         self._sessions: "OrderedDict[Tuple[str, str], _Session]" = OrderedDict()
         self._lock = threading.Lock()
 
@@ -162,6 +180,7 @@ class SessionTaintTracker:
         for text in texts:
             for rx in _CREDENTIAL_RES:
                 tokens.update(rx.findall(text))
+            tokens.update(t for t in _LABELLED_RE.findall(text) if _looks_secret(t))
         if self._is_sensitive_read(tool_name, arguments or {}):
             for text in texts:
                 tokens.update(t for t in _TOKEN_RE.findall(text) if _looks_secret(t))
@@ -193,6 +212,7 @@ class SessionTaintTracker:
         for value in _strings(arguments or {}):
             for variant in _decoded_variants(value):
                 candidates.update(_TOKEN_RE.findall(variant))
+                candidates.update(_chunks(variant))
                 for rx in _CREDENTIAL_RES:
                     candidates.update(rx.findall(variant))
         hits = [taint[_fingerprint(c)] for c in candidates if _fingerprint(c) in taint]

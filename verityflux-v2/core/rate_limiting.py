@@ -38,6 +38,7 @@ class RateLimitConfig:
     auth_requests_per_minute: int = 10
     scan_requests_per_hour: int = 50
     approval_requests_per_minute: int = 30
+    runtime_requests_per_minute: int = 1200
     
     # Burst allowance (multiplier)
     burst_multiplier: float = 1.5
@@ -58,6 +59,7 @@ class RateLimitConfig:
             auth_requests_per_minute=int(os.getenv("RATE_LIMIT_AUTH_PER_MINUTE", "10")),
             scan_requests_per_hour=int(os.getenv("RATE_LIMIT_SCAN_PER_HOUR", "50")),
             approval_requests_per_minute=int(os.getenv("RATE_LIMIT_APPROVAL_PER_MINUTE", "30")),
+            runtime_requests_per_minute=int(os.getenv("RATE_LIMIT_RUNTIME_PER_MINUTE", "1200")),
             burst_multiplier=float(os.getenv("RATE_LIMIT_BURST_MULTIPLIER", "1.5")),
             redis_url=os.getenv("REDIS_URL"),
         )
@@ -126,6 +128,8 @@ class InMemoryRateLimiter:
         """Get rate limits for an endpoint (requests_per_minute, window_seconds)."""
         if endpoint:
             # Endpoint-specific limits
+            if endpoint == "runtime":
+                return self.config.runtime_requests_per_minute, self.config.minute_window
             if "/auth/" in endpoint or endpoint.endswith("/login"):
                 return self.config.auth_requests_per_minute, self.config.minute_window
             elif "/scans" in endpoint:

@@ -1,0 +1,7 @@
+# The agent frameworks the SDK integrations are tested against (tests/unit/test_framework_integrations.py).
+# Not needed to run VerityFlux. CrewAI is tested in its own environment: see .github/workflows/suite-ci.yml.
+langchain==1.7.1
+langchain-core==1.9.7
+autogen-core==0.7.5
+autogen-agentchat==0.7.5
+ag2==1.4.4
