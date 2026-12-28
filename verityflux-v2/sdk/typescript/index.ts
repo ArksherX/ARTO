@@ -339,7 +339,20 @@ export class VerityFluxClient {
     throw new VerityFluxError(`Unrecognised firewall verdict '${decision}'; failing closed`);
   }
 
-  
+  /**
+   * Share new chat messages of this session, oldest first. Optional, and off unless you call it: this sends your
+   * users' text to your VerityFlux server, which holds it in memory for a limited time and never writes it to the
+   * record. Returns a report. It never blocks a call.
+   */
+  async shareMessages(messages: { role: 'user' | 'assistant'; content: string }[],
+                      sessionId: string | undefined = this.sessionId): Promise<Record<string, any>> {
+    await this.registered();
+    if (!sessionId) throw new VerityFluxError('shareMessages needs a sessionId (client or call)');
+    return this.request('POST', '/api/v2/conversation', {
+      agent_id: this.agentId, session_id: sessionId, messages,
+    });
+  }
+
   async requestApproval(request: ApprovalRequest): Promise<string> {
     await this.registered();
 

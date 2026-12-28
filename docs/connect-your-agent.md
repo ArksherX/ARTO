@@ -86,6 +86,14 @@ It recognises common key formats and values labelled as secrets (`password=...`)
 
 VerityFlux checks each tool call, and follows secrets between calls in a session. **It does not yet score a whole conversation**, so an attack spread over many harmless-looking messages can go unnoticed. A simpler drift check runs only when `user_input` and `agent_response` are both sent to `/api/v2/evaluate`; the SDKs do not send `agent_response`. What still limits such an attack: the tools the agent may use, the check on secrets leaving, human approval, and stopping the agent.
 
+**Optional, report only.** You can share the chat with your VerityFlux server so it can watch how the conversation moves:
+
+```python
+client.share_messages([{"role": "user", "content": question}, {"role": "assistant", "content": answer}])
+```
+
+In TypeScript it is `shareMessages`. Send each message once, oldest first. This sends your users' text to your own server, so tell them if you need to. The server holds it in memory until one hour after the last message (`VERITYFLUX_CONVERSATION_TTL_SECONDS`), and never writes it to disk or to the record. The result appears in the verdict's details and the console. **It never blocks a call**, and today it is only the simple drift check, which often flags normal chats.
+
 ### Limits
 
 One API key may make 1,200 checks a minute (`RATE_LIMIT_RUNTIME_PER_MINUTE`). A tool call uses two. Over the limit, tools do not run.

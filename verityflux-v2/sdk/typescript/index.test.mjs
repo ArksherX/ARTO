@@ -55,11 +55,25 @@ test('approved by a person: the function runs', async (t) => {
   assert.equal(calls.find((c) => c.path === '/api/v1/approvals').body.action_type, 'execute');
 });
 
+test('shared messages go to their session, and nothing is shared unless asked', async (t) => {
+  const calls = fake(t, 'allow');
+  const c = client({ sessionId: 'team/7' });
+  await c.checkAction({ toolName: 'read_file', action: 'execute', parameters: {} });
+  assert.ok(!calls.some((x) => x.path === '/api/v2/conversation'));
+  await c.shareMessages([{ role: 'user', content: 'hello' }]);
+  const sent = calls.find((x) => x.path === '/api/v2/conversation');
+  assert.equal(sent.body.session_id, 'team/7');
+  assert.deepEqual(sent.body.messages, [{ role: 'user', content: 'hello' }]);
+});
+
 test('live server', { skip: !process.env.VERITYFLUX_TEST_URL }, async () => {
   const live = new VerityFluxClient({ baseUrl: process.env.VERITYFLUX_TEST_URL, apiKey: process.env.VERITYFLUX_API_KEY,
                                       agentName: 'ts-agent', sessionId: `ts-${Date.now()}` });
   const read = live.wrapFunction(async () => 'Ticket 1042\ndb_password: hunter2-SECRET-99', 'read_file');
   let sent = false;
+  const report = await live.shareMessages([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }]);
+  assert.equal(report.messages, 2);
+  assert.equal(report.report_only, true);
   const post = live.wrapFunction(async () => { sent = true; return 'ok'; }, 'http_post');
   assert.equal((await live.checkAction({ toolName: 'read_file', action: 'execute', parameters: { path: 'notes.txt' } })).approved, true);
   const stolen = await read({ path: 'notes.txt' });

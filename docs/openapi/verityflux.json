@@ -1138,6 +1138,59 @@
         "title": "Body_resolve_incident_api_v1_soc_incidents__incident_id__resolve_post",
         "type": "object"
       },
+      "ConversationMessage": {
+        "properties": {
+          "content": {
+            "maxLength": 100000,
+            "title": "Content",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "ConversationMessage",
+        "type": "object"
+      },
+      "ConversationMessagesRequest": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationMessage"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Messages",
+            "type": "array"
+          },
+          "session_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "session_id",
+          "messages"
+        ],
+        "title": "ConversationMessagesRequest",
+        "type": "object"
+      },
       "DemoScoreRequest": {
         "properties": {
           "input_text": {
@@ -7415,6 +7468,54 @@
           }
         },
         "summary": "Get Attestation Public Key",
+        "tags": [
+          "Enterprise"
+        ]
+      }
+    },
+    "/api/v2/conversation": {
+      "post": {
+        "description": "Share a session's new chat messages, so checks can read the whole conversation. Optional.\n\nThe text is held in memory only, for VERITYFLUX_CONVERSATION_TTL_SECONDS after the last message (one hour by\ndefault), and is never written to disk or to the audit record. The result is a report and never blocks a call.",
+        "operationId": "report_conversation_messages_api_v2_conversation_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationMessagesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Report Conversation Messages",
         "tags": [
           "Enterprise"
         ]
