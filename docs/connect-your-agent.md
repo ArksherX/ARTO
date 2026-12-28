@@ -82,6 +82,10 @@ VERITYFLUX_TAINT_EXTRA_SINK_TOOLS=notify_customer,post_to_crm
 
 It recognises common key formats and values labelled as secrets (`password=...`) in any tool result, and secret-looking values in files such as `.env`. A secret with no label in an ordinary file is not recognised, nor is one split over several messages.
 
+### What is not checked yet
+
+VerityFlux checks each tool call, and follows secrets between calls in a session. **It does not yet score a whole conversation**, so an attack spread over many harmless-looking messages can go unnoticed. A simpler drift check runs only when `user_input` and `agent_response` are both sent to `/api/v2/evaluate`; the SDKs do not send `agent_response`. What still limits such an attack: the tools the agent may use, the check on secrets leaving, human approval, and stopping the agent.
+
 ### Limits
 
 One API key may make 1,200 checks a minute (`RATE_LIMIT_RUNTIME_PER_MINUTE`). A tool call uses two. Over the limit, tools do not run.

@@ -13,7 +13,7 @@ import {
   type Action,
   type TrajectoryModel,
 } from "../data/verityflux";
-import { useLiveStatus, useTrajectory, useDetections, type Source } from "../data/verityflux.live";
+import { useLiveStatus, useTrajectory, useDetections, useProtections, type Source } from "../data/verityflux.live";
 import { EmptyRow, LoadingLine } from "../components/states";
 import { SAMPLES } from "../lib/samples";
 
@@ -118,6 +118,7 @@ export default function VerityFlux() {
   const trajSource: Source = trajQ.data?.source ?? "sample";
 
   const detQ = useDetections();
+  const protections = useProtections();
   const det: Detection[] = detQ.data?.data ?? sampleDetections;
   const detSource: Source = detQ.data?.source ?? "sample";
 
@@ -141,6 +142,23 @@ export default function VerityFlux() {
         {vfKpis.map((k) => <Kpi key={k.label} label={k.label} value={k.value} tone={k.tone} />)}
       </div>
 )}
+
+      <Card className="mt-4">
+        <h3 className="font-display text-sm font-bold">What is running</h3>
+        {protections.data ? (
+          <ul className="mt-2">
+            {protections.data.map((p) => (
+              <li key={p.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-bdsoft py-2.5 text-[13px] last:border-0">
+                <span className="w-[170px] font-semibold">{p.name}</span>
+                <Chip sev={p.running ? "ok" : "high"}>{p.running === null ? "unknown" : p.running ? "running" : "not running"}</Chip>
+                <span className="text-muted">{p.note}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-[13px] text-muted">{protections.isPending ? "Checking." : "Could not read this from VerityFlux."}</p>
+        )}
+      </Card>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[1.55fr_1fr]">
         <Card>

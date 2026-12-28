@@ -91,8 +91,9 @@ jobs:
           cd tessera
           for t in ldap rbac saml; do ../venv/bin/pytest -q tests/test_sso_$t.py; done
 
-      - name: Detection pipeline regression gate (D1/D2 smoke)
+      - name: Combined conversation score regression gate
         env:
+          DETECTION_GATE_REQUIRED: "1"
           VERITYFLUX_EMBEDDING_BACKEND: "hash"
           VERITYFLUX_ENSEMBLE_PATH: "models/ensemble_model.joblib"
           MLRT_INTEGRATION_ENABLED: "false"

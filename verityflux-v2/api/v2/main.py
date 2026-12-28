@@ -5185,6 +5185,9 @@ def _detector_status() -> dict:
         "adversarial_scorer": {"provider": None, "model": None, "live": False},
         "nemoguard": {"enabled": False, "model": None},
         "arto_endpoint": {"endpoint_name": None, "enabled": False},
+        # The combined conversation score (cognitive_firewall/ensemble_scorer.py) is not called by /api/v2/evaluate.
+        # Change this when it is: tests/unit/test_conversation_detection_status.py compares the two.
+        "conversation_detection": {"running": False, "reason": "The server does not run the combined conversation score."},
     }
     try:
         scorer = _get_adversarial_scorer()
