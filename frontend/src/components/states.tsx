@@ -24,3 +24,7 @@ export function EmptyRow({ cols, message }: { cols: number; message: string }) {
     </tr>
   );
 }
+
+export function NotConnected() {
+  return <p className="text-[13px] text-muted">This tool did not answer, so there is nothing to show. Check that it is running, then reload.</p>;
+}

@@ -16,6 +16,7 @@ import {
   type Action,
   type TrajectoryModel,
 } from "./verityflux";
+import { SAMPLES } from "../lib/samples";
 
 export type Source = "live" | "sample";
 export interface Sourced<T> {
@@ -55,7 +56,7 @@ export function useTrajectory() {
         const raw = s.data as any;
         const sessions: any[] = Array.isArray(raw) ? raw : raw?.items ?? raw?.sessions ?? [];
         const sid = sessions[0]?.session_id ?? sessions[0]?.id;
-        if (!sid) return { source: "sample", data: sampleTrajectory };
+        if (!sid) return { source: SAMPLES ? "sample" : "live", data: sampleTrajectory };
 
         const st = await verityflux.GET("/api/v2/session/{session_id}/state", {
           params: { path: { session_id: String(sid) } },
@@ -130,8 +131,7 @@ export function useDetections() {
             };
           })
           .filter((x): x is Detection => x !== null);
-        if (mapped.length === 0) return { source: "sample", data: sampleDetections };
-        return { source: "live", data: mapped };
+                return { source: "live", data: mapped };
       } catch {
         return { source: "sample", data: sampleDetections };
       }

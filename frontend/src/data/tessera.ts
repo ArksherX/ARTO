@@ -1,3 +1,4 @@
+import { SAMPLES } from "../lib/samples";
 export interface AgentRow {
   id: string; role: string; scopes: string[]; status: string; bound: boolean; trust: number; by: string;
 }
@@ -5,7 +6,7 @@ export interface TesseraModel {
   agents: number; delegations: number; denied: number; registry: AgentRow[];
 }
 
-export const sampleTessera: TesseraModel = {
+const filled: TesseraModel = {
   agents: 1284, delegations: 918, denied: 3,
   registry: [
     { id: "a-3391", role: "Orchestrator", scopes: ["memory:read", "tools:search", "deploy:request"], status: "active", bound: true, trust: 100, by: "svc-root" },
@@ -13,6 +14,8 @@ export const sampleTessera: TesseraModel = {
     { id: "a-9004", role: "Legacy bot", scopes: ["tools:search"], status: "active", bound: false, trust: 72, by: "svc-root" },
   ],
 };
+
+export const sampleTessera: TesseraModel = SAMPLES ? filled : { agents: NaN, delegations: NaN, denied: NaN, registry: [] };
 
 // Sections with no live endpoint yet — rendered as sample, tagged in the UI.
 export interface ChainScope { s: string; g?: boolean; d?: boolean }

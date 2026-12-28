@@ -1,5 +1,5 @@
 import { Card, PageHeader, SourceTag } from "../components/ui";
-import { LoadingLine } from "../components/states";
+import { EmptyRow, LoadingLine } from "../components/states";
 import { useVestigiaEvents } from "../data/vestigiaViews.live";
 
 export default function VestigiaAudit() {
@@ -26,6 +26,7 @@ export default function VestigiaAudit() {
               </tr>
             </thead>
             <tbody>
+              {rows.length === 0 && !q.isPending && <EmptyRow cols={7} message={source === "live" ? "Nothing here yet." : "Not connected."} />}
               {rows.map((e, i) => (
                 <tr key={e.seq || i} className="hover:bg-surface2">
                   <td className="border-b border-bdsoft py-2.5 pr-2 font-mono text-[11px] text-muted">{e.seq.replace("event_", "#")}</td>

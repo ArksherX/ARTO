@@ -23,7 +23,7 @@ function service(target: string, prefix: string, auth?: Auth): ProxyOptions {
 
 const vfKey = process.env.VERITYFLUX_API_KEY;
 const vesKey = process.env.VESTIGIA_API_KEY;
-const tesKey = process.env.TESSERA_API_KEY;
+const tesKey = process.env.TESSERA_ADMIN_KEY || process.env.TESSERA_API_KEY;
 
 export default defineConfig({
   plugins: [react()],
@@ -31,7 +31,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api/tessera": service(process.env.TESSERA_API_BASE || "http://localhost:8001", "/api/tessera",
-        tesKey ? { header: "X-API-Key", value: tesKey } : undefined),
+        tesKey ? { header: "Authorization", value: `Bearer ${tesKey}` } : undefined),
       "/api/vestigia": service(process.env.VESTIGIA_API_BASE || "http://localhost:8002", "/api/vestigia",
         vesKey ? { header: "Authorization", value: `Bearer ${vesKey}` } : undefined),
       "/api/verityflux": service(process.env.VERITYFLUX_API_BASE || "http://localhost:8003", "/api/verityflux",

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { verityflux } from "../lib/api";
 import type { Sourced } from "./verityflux.live";
+import { SAMPLES } from "../lib/samples";
 
 export interface SocModel {
   threat: string;
@@ -17,7 +18,11 @@ export interface SocModel {
   agentsHealthy: number;
 }
 
-const sample: SocModel = {
+const none = NaN;
+const sample: SocModel = !SAMPLES ? {
+  threat: "unknown", incidentsOpen: none, incidentsTotal: none, slaCompliance: none, slaBreaches: none, eventsTotal: none,
+  blocked: none, allowed: none, alertsTotal: none, alertsNew: none, agentsTotal: none, agentsHealthy: none,
+} : {
   threat: "low", incidentsOpen: 0, incidentsTotal: 0, slaCompliance: 100, slaBreaches: 0,
   eventsTotal: 2940, blocked: 24, allowed: 2894, alertsTotal: 0, alertsNew: 0,
   agentsTotal: 4, agentsHealthy: 3,

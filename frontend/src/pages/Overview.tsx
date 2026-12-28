@@ -3,13 +3,14 @@ import { Card, Chip, Kpi, PageHeader, SampleBadge, SourceTag } from "../componen
 import { overviewKpis as sampleKpis, pillars as samplePillars } from "../data/sample";
 import { useOverview } from "../data/overview.live";
 import { LoadingLine } from "../components/states";
+import { SAMPLES } from "../lib/samples";
 
 const TONE: Record<string, string> = { ok: "var(--ok)", high: "var(--high)", crit: "var(--crit)" };
 
 export default function Overview() {
   const q = useOverview();
   const source = q.data?.source ?? "sample";
-  const model = q.data?.data ?? { posture: { title: "Attention needed", detail: "", tone: "high" as const }, kpis: sampleKpis, pillars: samplePillars };
+  const model = q.data?.data ?? { posture: { title: "Checking", detail: "", tone: "high" as const }, kpis: SAMPLES ? sampleKpis : [], pillars: SAMPLES ? samplePillars : [] };
   const postureTone = TONE[model.posture.tone] ?? "var(--high)";
 
   return (
@@ -23,9 +24,9 @@ export default function Overview() {
         }
         sub={
           <>
-            <span>Acme AI Platform · prod</span>
+            <span>{SAMPLES ? "Acme AI Platform · prod" : "All three tools"}</span>
             <span aria-hidden>·</span>
-            {source === "live" ? <span className="text-ok">● Live</span> : <span className="text-muted2">● Sample · API offline</span>}
+            {source === "live" ? <span className="text-ok">● Live</span> : <span className="text-muted2">● {SAMPLES ? "Sample · API offline" : "Not connected"}</span>}
             {source === "sample" && <SampleBadge />}
           </>
         }
@@ -65,10 +66,6 @@ export default function Overview() {
         ))}
       </div>
 
-      <p className="mt-6 max-w-[70ch] text-[13px] text-muted">
-        Live figures come from each service's API (Tessera, Vestigia, VerityFlux). Sections fall
-        back to sample data and are tagged when the API is unreachable.
-      </p>
     </>
   );
 }

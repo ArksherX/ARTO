@@ -14,7 +14,7 @@
   --border-soft: #1e2635;
   --text: #e7eaf3;
   --muted: #9aa3b8;
-  --muted-2: #6b7488;
+  --muted-2: #8a94a9;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 10px 28px rgba(0, 0, 0, 0.3);
 
   --acc-200: #b5acff;
@@ -44,9 +44,21 @@
   --border-soft: #eaedf4;
   --text: #161b29;
   --muted: #55607a;
-  --muted-2: #8992a6;
+  --muted-2: #5f6982;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 10px 24px rgba(16, 24, 40, 0.08);
   --acc-soft: rgba(110, 92, 247, 0.1);
+  /* Used as text and on tints of themselves, so darker than on ink: 4.5:1 or better */
+  --acc-300: #5a46e6;
+  --crit: #b3212c;
+  --high: #8f4700;
+  --med: #705300;
+  --low: #1b5c94;
+  --ok: #0f6346;
+}
+
+/* A wide table scrolls inside its card instead of widening the page */
+.grid > * {
+  min-width: 0;
 }
 
 html,

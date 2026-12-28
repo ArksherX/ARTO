@@ -27,7 +27,7 @@ export function useTessera() {
         if (!ag && !dl && !ef) return { source: "sample", data: sampleTessera };
 
         const list: any[] = ag?.agents ?? (Array.isArray(ag) ? ag : []);
-        const registry: AgentRow[] = list.slice(0, 12).map((a) => ({
+        const registry: AgentRow[] = list.map((a) => ({
           id: String(a?.agent_id ?? "—"),
           role: String(a?.owner ?? a?.role ?? "agent"),
           scopes: Array.isArray(a?.allowed_tools) ? a.allowed_tools.map(String) : [],
@@ -40,10 +40,10 @@ export function useTessera() {
         return {
           source: "live",
           data: {
-            agents: registry.length ? list.length : num(ag?.total, NaN),
+            agents: ag ? list.length : NaN,
             delegations: num(dl?.total, NaN),
-            denied: num(ef?.denied_total, 0),
-            registry: registry.length ? registry : sampleTessera.registry,
+            denied: num(ef?.denied_total, NaN),
+            registry,
           },
         };
       } catch {

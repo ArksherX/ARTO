@@ -1,14 +1,14 @@
 import { Card, Kpi, PageHeader, SourceTag } from "../components/ui";
 import { useVestigia } from "../data/vestigia.live";
 import { sampleVestigia } from "../data/vestigia";
-import { LoadingLine } from "../components/states";
+import { EmptyRow, LoadingLine } from "../components/states";
 
 export default function Vestigia() {
   const q = useVestigia();
   const source = q.data?.source ?? "sample";
   const m = q.data?.data ?? sampleVestigia;
   const valid = m.integrity.valid;
-  const verifiedTone = valid === false ? "var(--crit)" : "var(--ok)";
+  const verifiedTone = valid === false ? "var(--crit)" : valid ? "var(--ok)" : "var(--high)";
   const verifiedLabel = valid === undefined ? "Unknown" : valid ? "Verified" : "Integrity check failed";
 
   return (
@@ -18,18 +18,17 @@ export default function Vestigia() {
         badge={
           <span className="inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[12.5px] font-semibold"
             style={{ color: verifiedTone, borderColor: verifiedTone, background: `color-mix(in srgb, ${verifiedTone} 13%, transparent)` }}>
-            {valid === false ? "Integrity failed" : "Integrity verified"}
+            {valid === false ? "Integrity failed" : valid ? "Integrity verified" : "Integrity not checked"}
           </span>
         }
         sub={<><span>append-only · hash-chained</span><SourceTag source={source} /></>}
       />
 
       <LoadingLine show={q.isPending} />
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Kpi label="Ledger integrity" value={verifiedLabel} tone={verifiedTone} meta={valid === false ? `${m.integrity.issues.length} issue(s)` : "0 breaks"} />
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <Kpi label="Ledger integrity" value={verifiedLabel} tone={verifiedTone} meta={valid === false ? `${m.integrity.issues.length} issue(s)` : valid ? "0 breaks" : "no answer"} />
         <Kpi label="Chain entries" value={Number.isNaN(m.integrity.totalEntries) ? "—" : m.integrity.totalEntries.toLocaleString()} meta="sealed + open" />
         <Kpi label="Total events" value={Number.isNaN(m.totalEvents) ? "—" : m.totalEvents.toLocaleString()} />
-        <Kpi label="Witness" value="on" tone="var(--ok)" meta="Merkle" />
       </div>
 
       {/* hash chain from recent events */}
@@ -77,6 +76,7 @@ export default function Vestigia() {
                 </tr>
               </thead>
               <tbody>
+                {m.events.length === 0 && <EmptyRow cols={6} message={source === "live" ? "Nothing recorded yet." : "Vestigia is not connected."} />}
                 {m.events.map((e, i) => (
                   <tr key={e.seq || i} className="hover:bg-surface2">
                     <td className="border-b border-bdsoft py-2.5 pr-2 font-mono text-[11px] text-muted">{e.seq.replace("event_", "#")}</td>
@@ -113,9 +113,9 @@ export default function Vestigia() {
                 </div>
               ))}
             </div>
-          ) : (
+          ) : valid && (
             <div className="mt-3 rounded-[9px] border px-3 py-2.5 text-[12px] text-ok" style={{ background: "var(--ok-soft, color-mix(in srgb, var(--ok) 12%, transparent))", borderColor: "var(--ok)" }}>
-              No integrity issues · Merkle witness on, external anchor off-box.
+              No integrity issues found.
             </div>
           )}
         </Card>

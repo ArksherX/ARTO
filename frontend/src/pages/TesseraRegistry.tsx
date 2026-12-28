@@ -1,6 +1,11 @@
 import { Card, Chip, PageHeader, SourceTag } from "../components/ui";
-import { LoadingLine } from "../components/states";
+import { EmptyRow, LoadingLine } from "../components/states";
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTessera } from "../data/tessera.live";
+import { Button, Field, Outcome } from "../components/form";
+import { call, list, useAction } from "../lib/actions";
+import { tessera } from "../lib/api";
 
 export default function TesseraRegistry() {
   const q = useTessera();
@@ -25,6 +30,7 @@ export default function TesseraRegistry() {
               </tr>
             </thead>
             <tbody>
+              {rows.length === 0 && !q.isPending && <EmptyRow cols={6} message={source === "live" ? "Nothing here yet." : "Not connected."} />}
               {rows.map((a) => (
                 <tr key={a.id} className="hover:bg-surface2">
                   <td className="border-b border-bdsoft py-2.5 pr-2 font-mono text-[11.5px] text-acc-300">{a.id}</td>
@@ -39,6 +45,35 @@ export default function TesseraRegistry() {
           </table>
         </div>
       </Card>
+      <RegisterAgent />
     </>
+  );
+}
+
+function RegisterAgent() {
+  const client = useQueryClient();
+  const [f, setF] = useState({ id: "", owner: "", tools: "" });
+  const save = useAction<string>();
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  return (
+    <Card className="mt-4 max-w-[640px]">
+      <h2 className="font-display text-lg font-bold">Register an agent</h2>
+      <form className="mt-3 grid gap-4" onSubmit={async (e) => {
+        e.preventDefault();
+        const id = f.id.trim();
+        const ok = await save.run(async () => {
+          await call(tessera, "POST", "/agents/register", { agent_id: id, owner: f.owner.trim(), allowed_tools: list(f.tools) });
+          return id;
+        });
+        if (ok) { setF({ id: "", owner: "", tools: "" }); client.invalidateQueries(); }
+      }}>
+        <Field label="Agent name" required value={f.id} onChange={set("id")} hint="Use the same name in the VerityFlux SDK, so both tools know it is one agent" />
+        <Field label="Owner" required value={f.owner} onChange={set("owner")} hint="The person or team responsible for it" />
+        <Field label="Tools it may use" required value={f.tools} onChange={set("tools")} hint="Separate with commas, for example read_file, send_email. Anything else is refused." />
+        <div><Button type="submit" disabled={save.busy}>{save.busy ? "Registering" : "Register agent"}</Button></div>
+      </form>
+      {save.error && <Outcome good={false} title="The agent was not registered">{save.error}</Outcome>}
+      {save.result && <Outcome good title={`${save.result} is registered`} />}
+    </Card>
   );
 }
