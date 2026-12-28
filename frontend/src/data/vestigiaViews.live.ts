@@ -21,7 +21,7 @@ export function useVestigiaEvents(limit = 25, showAll = false) {
         const rows: LedgerEvent[] = raw.slice(0, limit).map((e) => ({
           seq: String(e?.event_id ?? ""),
           time: t(e?.timestamp),
-          source: String(e?.actor_id ?? "—").replace(/_server$/, ""),
+          source: String(e?.evidence?.agent_name ?? e?.actor_id ?? "—").replace(/_server$/, ""),
           event: String(e?.action_type ?? ""),
           summary: String(e?.evidence?.summary ?? ""),
           hash: short(e?.integrity_hash),

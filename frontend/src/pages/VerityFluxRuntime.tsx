@@ -66,7 +66,7 @@ function SessionTable({
   onSelect: (id: string) => void;
 }) {
   if (sessions.length === 0) {
-    return <p className="py-6 text-center text-[13px] text-muted">No active sessions. Start the VerityFlux API to see live data.</p>;
+    return <p className="py-6 text-center text-[13px] text-muted">No active sessions. One appears here when an app sends both sides of a chat.</p>;
   }
   return (
     <div className="overflow-x-auto">

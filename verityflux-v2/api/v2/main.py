@@ -1242,6 +1242,10 @@ def _send_to_vestigia(event: dict) -> None:
         "evidence": {"contract_event": event},
         "session_id": req.get("session_id"),
     }
+    # What a person reads in the audit trail. The contract event itself is unchanged.
+    name = (_agent_record_by_id(payload["actor_id"]) or {}).get("name")
+    summary = (event.get("evidence") or {}).get("summary")
+    payload["evidence"].update({k: v for k, v in (("agent_name", name), ("summary", summary)) if v})
 
     headers = {"Content-Type": "application/json"}
     if api_key:
@@ -1340,12 +1344,16 @@ def _agent_stopped(agent_id: str, user: Any) -> bool:
     )
 
 
-def _refuse_stopped_agent(module: str, agent_id: str, tool_name: str, session_id: Optional[str]) -> None:
+DECISION_WORDS = {"allow": "allowed", "block": "blocked", "escalate": "sent for review"}
+
+
+def _refuse_stopped_agent(module: str, agent_id: str, tool_name: str, session_id: Optional[str], user: Any = None) -> None:
     """Leave the same trail as any other blocked call."""
     reason = "Agent is quarantined"
     _append_capped(ENFORCEMENT_LOG, {
         "timestamp": datetime.now(UTC).isoformat(), "module": module, "mode": ENFORCEMENT_MODE,
         "action": "block", "risk_score": 100.0, "agent_id": agent_id, "tool_name": tool_name, "reason": reason,
+        "session_id": session_id, "organization_id": user.get("organization_id") if isinstance(user, dict) else None,
     })
     _emit_integration_event(
         event_type="ACTION_BLOCKED", agent_id=agent_id, status="BLOCKED", reason=reason, session_id=session_id,
@@ -5535,7 +5543,7 @@ async def intercept_tool_call(req: InterceptToolCallRequest, user: Dict = Depend
     # Without a token the call is not rejected (valid=True keeps the protocol analyzer from treating it as a forged
     # identity), but it is unverified: identity confidence is penalized and the response says so.
     if _agent_stopped(req.agent_id, user):
-        _refuse_stopped_agent("tool_call", req.agent_id, req.tool_name, req.session_id)
+        _refuse_stopped_agent("tool_call", req.agent_id, req.tool_name, req.session_id, user)
         return {
             "action": "block", "risk_score": 100.0, "reasoning": "Agent is quarantined",
             "violations": ["Agent is quarantined"], "schema_valid": True, "schema_errors": [], "identity_valid": False,
@@ -5670,6 +5678,8 @@ async def intercept_tool_call(req: InterceptToolCallRequest, user: Dict = Depend
         "risk_score": risk,
         "agent_id": req.agent_id,
         "tool_name": req.tool_name,
+        "session_id": req.session_id,
+        "organization_id": user.get("organization_id"),
         "identity_valid": identity_result.get("valid", True),
         "containment_valid": containment.get("valid", True),
         "protocol_findings": protocol_result.get("finding_count", 0),
@@ -6711,6 +6721,24 @@ def _get_taint_tracker():
     return _TAINT_TRACKER
 
 
+@app.get("/api/v2/tool-calls", tags=["Enterprise"])
+async def recent_tool_calls(limit: int = Query(default=20, ge=1, le=200), user: Dict = Depends(get_current_user)):
+    """The latest tool calls this server decided on for your organization, newest first. Arguments are not kept."""
+    org = user.get("organization_id")
+    rows = [r for r in reversed(ENFORCEMENT_LOG)
+            if org and r.get("organization_id") == org and r.get("module") in ("evaluate", "tool_call")]
+    return {"items": [{
+        "timestamp": r.get("timestamp"),
+        "agent_id": r.get("agent_id"),
+        "agent_name": (_agent_record_by_id(r.get("agent_id")) or {}).get("name") or r.get("agent_id"),
+        "tool_name": r.get("tool_name"),
+        "session_id": r.get("session_id"),
+        "decision": r.get("action"),
+        "risk_score": r.get("risk_score"),
+        "reason": r.get("reason"),
+    } for r in rows[:limit]]}
+
+
 @app.post("/api/v2/observe", tags=["Enterprise"])
 async def observe_tool_result(req: ObserveToolResultRequest, user: Dict = Depends(get_current_user)):
     """
@@ -6742,7 +6770,7 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
 
     # 0. An agent someone quarantined gets nothing, whatever it asks for
     if _agent_stopped(req.agent_id, user):
-        _refuse_stopped_agent("evaluate", req.agent_id, req.tool_name, req.session_id)
+        _refuse_stopped_agent("evaluate", req.agent_id, req.tool_name, req.session_id, user)
         verdict.update(action="block", risk_score=100.0, modules_run=["quarantine"],
                        details={"quarantine": {"reason": "Agent is quarantined"}})
         return verdict
@@ -6970,6 +6998,8 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
         "risk_score": verdict.get("risk_score", 0.0),
         "agent_id": req.agent_id,
         "tool_name": req.tool_name,
+        "session_id": req.session_id,
+        "organization_id": user.get("organization_id"),
         "violations": [],
         "reasoning": ",".join(verdict.get("modules_run", [])),
     })
@@ -7006,6 +7036,8 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
                 "sandbox_attested": req.sandbox_attested,
                 # Lets a session timeline say which tool each decision was about.
                 "tool_name": req.tool_name,
+                "summary": f"{req.tool_name} {DECISION_WORDS.get(verdict.get('action'), verdict.get('action'))}, "
+                           f"risk {round(float(verdict.get('risk_score') or 0))}",
             },
             reason="runtime_attestation",
             session_id=req.session_id,

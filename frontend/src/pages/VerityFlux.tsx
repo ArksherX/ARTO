@@ -1,3 +1,4 @@
+import { ToolCalls } from "../components/ToolCalls";
 import { Card, Chip, Kpi, PageHeader } from "../components/ui";
 import {
   vfKpis,
@@ -159,6 +160,8 @@ export default function VerityFlux() {
           <p className="mt-2 text-[13px] text-muted">{protections.isPending ? "Checking." : "Could not read this from VerityFlux."}</p>
         )}
       </Card>
+
+      <ToolCalls />
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[1.55fr_1fr]">
         <Card>
