@@ -1,3 +1,5 @@
+// Copyright 2026 ARTONexa Ltd.
+// SPDX-License-Identifier: Apache-2.0
 /**
  * VerityFlux - TypeScript/JavaScript SDK
  * Easy integration for AI agents with the VerityFlux security platform
@@ -7,7 +9,7 @@
  * import { VerityFluxClient, ApprovalRequired } from '@verityflux/sdk';
  * 
  * const client = new VerityFluxClient({
- *   baseUrl: 'http://localhost:8000',
+ *   baseUrl: 'http://localhost:8003',
  *   apiKey: 'vf_your_api_key',
  *   agentName: 'my-agent'
  * });

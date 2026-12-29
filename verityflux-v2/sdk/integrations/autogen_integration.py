@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 ARTONexa Ltd.
+# SPDX-License-Identifier: Apache-2.0
 """
 VerityFlux - AutoGen and AG2 integration
 
@@ -33,7 +35,7 @@ AUTOGEN_AVAILABLE = any(importlib.util.find_spec(name) for name in ("autogen_age
 
 def secure_function(
     client: VerityFluxClient = None,
-    api_url: str = "http://localhost:8000",
+    api_url: str = "http://localhost:8003",
     api_key: str = None,
     require_approval: bool = False,
     approval_timeout: float = 300,

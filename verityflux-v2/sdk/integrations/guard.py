@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 ARTONexa Ltd.
+# SPDX-License-Identifier: Apache-2.0
 """
 VerityFlux - the one tool-call guard every framework integration uses.
 

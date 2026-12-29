@@ -405,7 +405,8 @@ All four stages verified on A100-80GB GPU. The pipeline runs locally with no ext
 Source-available under the **Business Source License 1.1**, © ARTONexa Ltd.
 You may read, run, modify and self-host it; you may not offer it to third parties
 as a competing hosted service until the Change Date (2029-10-06), after which it
-converts to GPLv3. See `LICENSE`. Commercial licensing: [info@artonexa.com](mailto:info@artonexa.com).
+converts to GPLv3. See `LICENSE`. The SDK in `verityflux-v2/sdk` is separate: it is
+open source under the Apache License 2.0. Commercial licensing: [info@artonexa.com](mailto:info@artonexa.com).
 
 ## Contributing
 See `CONTRIBUTING.md`.

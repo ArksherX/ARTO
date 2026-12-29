@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 ARTONexa Ltd.
+# SPDX-License-Identifier: Apache-2.0
 """
 VerityFlux - Python SDK
 Easy integration for AI agents with the VerityFlux security platform
@@ -7,7 +9,7 @@ Usage:
     from verityflux_sdk import VerityFluxClient, ApprovalRequired
     
     client = VerityFluxClient(
-        base_url="http://localhost:8000",
+        base_url="http://localhost:8003",
         api_key="vf_your_api_key"
     )
     
@@ -139,7 +141,7 @@ class VerityFluxClient:
     
     def __init__(
         self,
-        base_url: str = "http://localhost:8000",
+        base_url: str = "http://localhost:8003",
         api_key: str = None,
         agent_id: str = None,
         agent_name: str = None,
@@ -735,7 +737,7 @@ _default_client: Optional[VerityFluxClient] = None
 
 
 def init(
-    base_url: str = "http://localhost:8000",
+    base_url: str = "http://localhost:8003",
     api_key: str = None,
     agent_name: str = None,
 ) -> VerityFluxClient:
