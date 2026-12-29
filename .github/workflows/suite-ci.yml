@@ -14,6 +14,9 @@ on:
       - "quickstart/**"
       - "verityflux-v2/requirements.txt"
   pull_request:
+  schedule:
+    # Every day at 05:17 UTC, so a new package release that breaks a fresh install is noticed within a day.
+    - cron: "17 5 * * *"
 
 
 jobs:
