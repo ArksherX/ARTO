@@ -3,10 +3,10 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: arto
-      POSTGRES_PASSWORD: arto_dev
+      POSTGRES_PASSWORD: "${ARTO_DB_PASSWORD:?run ./scripts/init_env.sh first}"
       POSTGRES_DB: arto
     ports:
-      - "15432:5432"
+      - "127.0.0.1:15432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U arto"]
       interval: 3s
@@ -15,7 +15,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "16379:6379"
+      - "127.0.0.1:16379:6379"
 
   init-db:
     image: postgres:16-alpine
@@ -26,7 +26,7 @@ services:
       - ./vestigia/sql:/sql:ro
     entrypoint: ["sh", "-c", "psql $$PGDSN -f /sql/schema.sql && psql $$PGDSN -f /sql/phase8-session-id.sql || true"]
     environment:
-      PGDSN: "postgresql://arto:arto_dev@postgres:5432/arto"
+      PGDSN: "postgresql://arto:${ARTO_DB_PASSWORD}@postgres:5432/arto"
 
   vestigia-api:
     env_file:
@@ -40,10 +40,12 @@ services:
     environment:
       PYTHONPATH: "/app"
       VESTIGIA_PORT: "8002"
-      VESTIGIA_API_KEY: "dev-vestigia-key"
-      VESTIGIA_DB_DSN: "postgresql://arto:arto_dev@postgres:5432/arto"
+      VESTIGIA_SECRET_SALT: "${VESTIGIA_SECRET_SALT:?run ./scripts/init_env.sh first}"
+      ARTO_BIND_HOST: "0.0.0.0"  # inside the container; the port is published to this computer only
+      VESTIGIA_API_KEY: "${VESTIGIA_API_KEY:?run ./scripts/init_env.sh first}"
+      VESTIGIA_DB_DSN: "postgresql://arto:${ARTO_DB_PASSWORD}@postgres:5432/arto"
     ports:
-      - "8002:8002"
+      - "127.0.0.1:8002:8002"
     depends_on:
       postgres:
         condition: service_healthy
@@ -62,12 +64,16 @@ services:
     environment:
       PYTHONPATH: "/app"
       TESSERA_PORT: "8001"
-      TESSERA_DB_DSN: "postgresql://arto:arto_dev@postgres:5432/arto"
+      TESSERA_REQUIRE_REGISTRATION_AUTH: "${TESSERA_REQUIRE_REGISTRATION_AUTH:-true}"
+      TESSERA_SECRET_KEY: "${TESSERA_SECRET_KEY:?run ./scripts/init_env.sh first}"
+      TESSERA_ADMIN_KEY: "${TESSERA_ADMIN_KEY:?run ./scripts/init_env.sh first}"
+      ARTO_BIND_HOST: "0.0.0.0"  # inside the container; the port is published to this computer only
+      TESSERA_DB_DSN: "postgresql://arto:${ARTO_DB_PASSWORD}@postgres:5432/arto"
       MLRT_INTEGRATION_ENABLED: "true"
       MLRT_VESTIGIA_INGEST_URL: "http://vestigia-api:8002/events"
-      MLRT_VESTIGIA_API_KEY: "dev-vestigia-key"
+      MLRT_VESTIGIA_API_KEY: "${VESTIGIA_API_KEY:?run ./scripts/init_env.sh first}"
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
     depends_on:
       postgres:
         condition: service_healthy
@@ -88,14 +94,20 @@ services:
     environment:
       PYTHONPATH: "/app"
       VERITYFLUX_PORT: "8003"
+      VERITYFLUX_REQUIRE_LISTED_TOOLS: "${VERITYFLUX_REQUIRE_LISTED_TOOLS:-true}"
+      TESSERA_API_BASE: "http://tessera-api:8001"
+      TESSERA_ADMIN_KEY: "${TESSERA_ADMIN_KEY:?run ./scripts/init_env.sh first}"
+      VERITYFLUX_MCP_TOOL_SECRET: "${VERITYFLUX_MCP_TOOL_SECRET:?run ./scripts/init_env.sh first}"
+      VERITYFLUX_MANIFEST_KEY: "${VERITYFLUX_MANIFEST_KEY:?run ./scripts/init_env.sh first}"
+      ARTO_BIND_HOST: "0.0.0.0"  # inside the container; the port is published to this computer only
       # Admin API key. Interpolated from the shell or the project .env; CI sets a placeholder.
-      VERITYFLUX_API_KEY: "${VERITYFLUX_API_KEY:-}"
-      VERITYFLUX_DB_DSN: "postgresql://arto:arto_dev@postgres:5432/arto"
+      VERITYFLUX_API_KEY: "${VERITYFLUX_API_KEY:?run ./scripts/init_env.sh first}"
+      VERITYFLUX_DB_DSN: "postgresql://arto:${ARTO_DB_PASSWORD}@postgres:5432/arto"
       MLRT_INTEGRATION_ENABLED: "true"
       MLRT_VESTIGIA_INGEST_URL: "http://vestigia-api:8002/events"
-      MLRT_VESTIGIA_API_KEY: "dev-vestigia-key"
+      MLRT_VESTIGIA_API_KEY: "${VESTIGIA_API_KEY:?run ./scripts/init_env.sh first}"
     ports:
-      - "8003:8003"
+      - "127.0.0.1:8003:8003"
     depends_on:
       postgres:
         condition: service_healthy
@@ -116,7 +128,7 @@ services:
       PYTHONPATH: "/"
     command: ["bash", "-lc", "apt-get update && apt-get install -y --no-install-recommends gcc g++ libpq-dev && pip install -r requirements.txt && streamlit run web_ui/tessera_dashboard.py --server.headless true"]
     ports:
-      - "8501:8501"
+      - "127.0.0.1:8501:8501"
     depends_on:
       - tessera-api
 
@@ -134,7 +146,7 @@ services:
       PYTHONPATH: "/"
     command: ["bash", "-lc", "apt-get update && apt-get install -y --no-install-recommends gcc g++ libpq-dev && pip install -r requirements.txt && streamlit run dashboard.py --server.headless true"]
     ports:
-      - "8502:8502"
+      - "127.0.0.1:8502:8502"
     depends_on:
       - vestigia-api
 
@@ -152,7 +164,7 @@ services:
       PYTHONPATH: "/"
     command: ["bash", "-lc", "apt-get update && apt-get install -y --no-install-recommends gcc g++ libpq-dev && pip install -r requirements.txt && streamlit run ui/streamlit/app.py --server.headless true"]
     ports:
-      - "8503:8503"
+      - "127.0.0.1:8503:8503"
     depends_on:
       - verityflux-api
 
@@ -162,7 +174,7 @@ services:
     volumes:
       - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     depends_on:
       - tessera-api
       - vestigia-api
@@ -172,7 +184,7 @@ services:
     image: grafana/grafana:latest
     profiles: ["ops"]
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       - prometheus
 

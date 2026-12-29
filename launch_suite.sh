@@ -8,6 +8,9 @@ SHARED_LOG="${ROOT_DIR}/shared_state/shared_audit.log"
 STRICT_MODE="${SUITE_STRICT_MODE:-false}"
 RUN_DIR="${ROOT_DIR}/run"
 
+# First run: create this installation's own keys. In strict mode you must provide them yourself.
+case "${STRICT_MODE,,}" in true|1|yes) ;; *) "${ROOT_DIR}/scripts/init_env.sh" ;; esac
+
 ENV_FILE="${ROOT_DIR}/.env"
 if [[ -f "${ENV_FILE}" ]]; then
     set -a
@@ -16,10 +19,16 @@ if [[ -f "${ENV_FILE}" ]]; then
     set +a
 fi
 
+# Only this computer can reach the suite. To serve a network, set ARTO_BIND_HOST and put TLS in front.
+export ARTO_BIND_HOST="${ARTO_BIND_HOST:-127.0.0.1}"
 export TESSERA_PORT="${TESSERA_PORT:-8001}"
+# Registering an agent and choosing its tools needs the admin key, so an agent can't do it for itself.
+export TESSERA_REQUIRE_REGISTRATION_AUTH="${TESSERA_REQUIRE_REGISTRATION_AUTH:-true}"
 export VESTIGIA_PORT="${VESTIGIA_PORT:-8002}"
 export VERITYFLUX_PORT="${VERITYFLUX_PORT:-8003}"
 export SUITE_AUDIT_LOG="${SUITE_AUDIT_LOG:-$SHARED_LOG}"
+# VerityFlux refuses a tool that is not on the agent's list in Tessera, and agents nobody registered.
+export VERITYFLUX_REQUIRE_LISTED_TOOLS="${VERITYFLUX_REQUIRE_LISTED_TOOLS:-true}"
 export TESSERA_API_BASE="${TESSERA_API_BASE:-http://localhost:${TESSERA_PORT}}"
 export VESTIGIA_API_BASE="${VESTIGIA_API_BASE:-http://localhost:${VESTIGIA_PORT}}"
 export MLRT_INTEGRATION_ENABLED="${MLRT_INTEGRATION_ENABLED:-true}"
@@ -36,15 +45,6 @@ if [[ "${STRICT_MODE,,}" == "true" || "${STRICT_MODE}" == "1" || "${STRICT_MODE,
     export VERITYFLUX_MCP_TOOL_SECRET="${VERITYFLUX_MCP_TOOL_SECRET:-}"
     export VERITYFLUX_MANIFEST_KEY="${VERITYFLUX_MANIFEST_KEY:-}"
     export VESTIGIA_SECRET_SALT="${VESTIGIA_SECRET_SALT:-}"
-else
-    # Generate a fresh signing key per launch if none is provided, rather than
-    # shipping a committed default. Set TESSERA_SECRET_KEY in the environment for
-    # a stable key across restarts.
-    export TESSERA_SECRET_KEY="${TESSERA_SECRET_KEY:-$(python3 -c 'import secrets; print(secrets.token_hex(64))')}"
-    export TESSERA_ADMIN_KEY="${TESSERA_ADMIN_KEY:-tessera-demo-key-change-in-production}"
-    export VERITYFLUX_API_KEY="${VERITYFLUX_API_KEY:-vf_admin_demo_key}"
-    export VERITYFLUX_MCP_TOOL_SECRET="${VERITYFLUX_MCP_TOOL_SECRET:-verityflux-mcp-dev-secret-change-in-production}"
-    export VERITYFLUX_MANIFEST_KEY="${VERITYFLUX_MANIFEST_KEY:-default-manifest-signing-key}"
 fi
 
 mkdir -p "$(dirname "$SUITE_AUDIT_LOG")"
@@ -68,9 +68,6 @@ source_venv() {
     if [[ -f "${ROOT_DIR}/venv/bin/activate" ]]; then
         # shellcheck disable=SC1091
         source "${ROOT_DIR}/venv/bin/activate"
-    elif [[ -f "/home/arksher/venv/bin/activate" ]]; then
-        # shellcheck disable=SC1091
-        source "/home/arksher/venv/bin/activate"
     elif [[ -f "$1/venv/bin/activate" ]]; then
         # shellcheck disable=SC1091
         source "$1/venv/bin/activate"
@@ -81,8 +78,6 @@ resolve_bin() {
     local dir="$1" bin_name="$2"
     if [[ -x "${ROOT_DIR}/venv/bin/${bin_name}" ]]; then
         echo "${ROOT_DIR}/venv/bin/${bin_name}"
-    elif [[ -x "/home/arksher/venv/bin/${bin_name}" ]]; then
-        echo "/home/arksher/venv/bin/${bin_name}"
     elif [[ -x "${dir}/venv/bin/${bin_name}" ]]; then
         echo "${dir}/venv/bin/${bin_name}"
     else
@@ -144,11 +139,11 @@ echo "Starting VerityFlux API..."
 start_detached "VerityFlux API" "${VERITYFLUX_DIR}" "${ROOT_DIR}/logs_verityflux.log" "${RUN_DIR}/verityflux_api.pid" env "PYTHONPATH=${ROOT_DIR}/verityflux-v2" "${VERITYFLUX_PYTHON}" api/v2/main.py
 
 echo "Starting Tessera UI..."
-start_detached "Tessera UI" "${TESSERA_DIR}" "${ROOT_DIR}/logs_tessera_ui.log" "${RUN_DIR}/tessera_ui.pid" "${TESSERA_PYTHON}" -m streamlit run web_ui/tessera_dashboard.py --server.headless true --server.port 8501
+start_detached "Tessera UI" "${TESSERA_DIR}" "${ROOT_DIR}/logs_tessera_ui.log" "${RUN_DIR}/tessera_ui.pid" "${TESSERA_PYTHON}" -m streamlit run web_ui/tessera_dashboard.py --server.headless true --server.address "${ARTO_BIND_HOST}" --server.port 8501
 echo "Starting Vestigia UI..."
-start_detached "Vestigia UI" "${VESTIGIA_DIR}" "${ROOT_DIR}/logs_vestigia_ui.log" "${RUN_DIR}/vestigia_ui.pid" "${VESTIGIA_PYTHON}" -m streamlit run dashboard.py --server.headless true --server.port 8502
+start_detached "Vestigia UI" "${VESTIGIA_DIR}" "${ROOT_DIR}/logs_vestigia_ui.log" "${RUN_DIR}/vestigia_ui.pid" "${VESTIGIA_PYTHON}" -m streamlit run dashboard.py --server.headless true --server.address "${ARTO_BIND_HOST}" --server.port 8502
 echo "Starting VerityFlux UI..."
-start_detached "VerityFlux UI" "${VERITYFLUX_DIR}" "${ROOT_DIR}/logs_verityflux_ui.log" "${RUN_DIR}/verityflux_ui.pid" "${VERITYFLUX_PYTHON}" -m streamlit run ui/streamlit/app.py --server.headless true --server.port 8503
+start_detached "VerityFlux UI" "${VERITYFLUX_DIR}" "${ROOT_DIR}/logs_verityflux_ui.log" "${RUN_DIR}/verityflux_ui.pid" "${VERITYFLUX_PYTHON}" -m streamlit run ui/streamlit/app.py --server.headless true --server.address "${ARTO_BIND_HOST}" --server.port 8503
 
 # The console needs Node 20 or newer. Without it the rest of the suite still starts.
 CONSOLE_DIR="${ROOT_DIR}/frontend"

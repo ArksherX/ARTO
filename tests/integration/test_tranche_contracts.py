@@ -112,6 +112,8 @@ def test_tranche7_and_8_identity_and_interoperability_metadata_reach_vestigia_re
 def test_tranche9_threat_card_coverage_tracks_live_verityflux_events(suite):
     session_id = suite.unique('threat-session')
     agent_id = suite.unique('threat-agent')
+    registered = suite.register_agent(agent_id, allowed_tools=['read_file', 'browser_fetch'])  # so it is refused as an attack
+    assert registered.status == 200, registered.body
 
     reasoning = suite.reasoning_intercept(
         agent_id,
@@ -168,6 +170,7 @@ def test_tranche9_threat_card_coverage_tracks_live_verityflux_events(suite):
     })
     assert tool.status == 200, tool.body
     assert tool.body.get('action') == 'block', tool.body
+    assert 'list' not in str(tool.body.get('reasoning')), tool.body
 
     governance = suite.wait_for_governance(
         lambda payload: any(

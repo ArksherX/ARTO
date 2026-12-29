@@ -39,6 +39,11 @@ ADMIN_ONLY = [
     ("post", "/agents/agent-x/keys/rotate", None),
     ("post", "/agents/agent-x/keys/revoke", {"key_id": "k-1", "reason": "x"}),
     ("post", "/tokens/revoke", {"jti": "j-1", "reason": "x"}),
+    # Reading who the agents are, what they may do and who they delegate to is not public either.
+    ("get", "/agents/list", None),
+    ("get", "/agents/agent-x", None),
+    ("get", "/agents/agent-x/keys", None),
+    ("get", "/tokens/delegations", None),
 ]
 
 
@@ -115,3 +120,18 @@ def test_sign_accepts_agents_own_token(client, monkeypatch):
     resp = client.post("/agents/agent-a/sign", json={"action_payload": {"a": 1}},
                        headers={"Authorization": "Bearer token-of-agent-a"})
     assert resp.status_code not in (401, 403)
+
+
+@pytest.mark.parametrize("provided", ["", " ", "tessera-demo-key-change-in-production"])
+def test_no_admin_key_means_nobody_is_admin(client, monkeypatch, provided):
+    monkeypatch.setattr(api_server, "ADMIN_KEY", "")
+    resp = client.get("/agents/list", headers={"Authorization": f"Bearer {provided}"})
+    assert resp.status_code in (401, 403)
+
+
+def test_public_secret_is_recognised(monkeypatch):
+    generator = type(api_server.token_gen)
+    monkeypatch.setenv("TESSERA_SECRET_KEY", generator.DEV_FALLBACK_SECRET)
+    assert generator.uses_public_fallback()
+    monkeypatch.setenv("TESSERA_SECRET_KEY", "b" * 128)
+    assert not generator.uses_public_fallback()

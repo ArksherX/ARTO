@@ -606,12 +606,18 @@ app.add_middleware(
 )
 
 # Auth
-ADMIN_KEY = os.getenv("TESSERA_ADMIN_KEY", "tessera-demo-key-change-in-production")
+# No default: without a key, admin routes refuse everyone.
+ADMIN_KEY = os.getenv("TESSERA_ADMIN_KEY", "")
 if _strict_prod_mode():
     if not os.getenv("TESSERA_SECRET_KEY"):
         raise RuntimeError("TESSERA_SECRET_KEY must be set in strict production mode")
-    if ADMIN_KEY == "tessera-demo-key-change-in-production":
+    if ADMIN_KEY in ("", "tessera-demo-key-change-in-production"):
         raise RuntimeError("TESSERA_ADMIN_KEY must be set to a non-demo value in strict production mode")
+
+def _is_admin_key(provided: str) -> bool:
+    """An unset admin key matches nothing, not even an empty credential."""
+    return bool(ADMIN_KEY) and hmac.compare_digest(provided.encode(), ADMIN_KEY.encode())
+
 
 def _valid_session_jwt(token: str) -> bool:
     """True if token is a valid ARTO session JWT (HS256, shared secret) — lets a
@@ -632,7 +638,7 @@ def verify_admin(authorization: Optional[str] = Header(None)):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "Missing authorization")
     provided = authorization.removeprefix("Bearer ")
-    if not (hmac.compare_digest(provided, ADMIN_KEY or "") or _valid_session_jwt(provided)):
+    if not (_is_admin_key(provided) or _valid_session_jwt(provided)):
         raise HTTPException(403, "Invalid admin key")
     return True
 
@@ -642,7 +648,7 @@ def _require_agent_or_admin(authorization: Optional[str], agent_id: str) -> None
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "Missing authorization")
     provided = authorization.removeprefix("Bearer ")
-    if hmac.compare_digest(provided, ADMIN_KEY or "") or _valid_session_jwt(provided):
+    if _is_admin_key(provided) or _valid_session_jwt(provided):
         return
     payload = token_gen.validate_token(provided)
     if payload and payload.get("sub") == agent_id and not revocation.is_revoked(payload.get("jti", "")):
@@ -658,7 +664,7 @@ def _is_admin(authorization: Optional[str]) -> bool:
     if not authorization or not authorization.startswith("Bearer "):
         return False
     provided = authorization.removeprefix("Bearer ")
-    return hmac.compare_digest(provided, ADMIN_KEY or "") or _valid_session_jwt(provided)
+    return _is_admin_key(provided) or _valid_session_jwt(provided)
 
 
 def _require_register_auth(authorization: Optional[str]) -> None:
@@ -757,8 +763,9 @@ def health():
     }
 
 @app.get("/agents/list")
-def list_agents(tenant_id: Optional[str] = None):
-    """List all agents with full identity records."""
+def list_agents(tenant_id: Optional[str] = None, authorization: Optional[str] = Header(None)):
+    """List all agents with full identity records (admin)."""
+    verify_admin(authorization)
     try:
         _require_tenant_scope(tenant_id)
         agents = registry.list_agents(tenant_id=tenant_id)
@@ -789,8 +796,9 @@ def list_agents(tenant_id: Optional[str] = None):
 
 
 @app.get("/agents/{agent_id}")
-def get_agent(agent_id: str, tenant_id: Optional[str] = None):
-    """Get a single agent's full identity record."""
+def get_agent(agent_id: str, tenant_id: Optional[str] = None, authorization: Optional[str] = Header(None)):
+    """Get a single agent's full identity record (admin, or the agent itself)."""
+    _require_agent_or_admin(authorization, agent_id)
     agent = registry.get_agent(agent_id)
     if not agent:
         raise HTTPException(404, f"Agent '{agent_id}' not found")
@@ -1039,7 +1047,9 @@ def prune_audit(req: AuditPruneRequest, authorization: Optional[str] = Header(No
 
 
 @app.get("/agents/{agent_id}/keys")
-def list_agent_keys(agent_id: str, tenant_id: Optional[str] = None):
+def list_agent_keys(agent_id: str, tenant_id: Optional[str] = None, authorization: Optional[str] = Header(None)):
+    """An agent's public keys (admin, or the agent itself)."""
+    _require_agent_or_admin(authorization, agent_id)
     agent = registry.get_agent(agent_id)
     if not agent:
         raise HTTPException(404, f"Agent '{agent_id}' not found")
@@ -1134,6 +1144,19 @@ class TokenRequest(BaseModel):
     dpop_thumbprint: Optional[str] = None
     role: Optional[str] = None
 
+def _why_no_token(agent, tool: str, req: "TokenRequest") -> str:
+    """The real reason, so nobody is sent looking for an agent that is registered and allowed."""
+    if agent.status != "active":
+        return f"Agent '{req.agent_id}' is {agent.status}"
+    if tool not in agent.allowed_tools:
+        return f"Agent '{req.agent_id}' is not allowed to use '{tool}'"
+    if token_gen.require_dpop and not (req.client_jwk or req.client_public_key or req.dpop_thumbprint):
+        return "TESSERA_REQUIRE_DPOP is on: send client_jwk, client_public_key or dpop_thumbprint"
+    if token_gen.require_memory_binding:
+        return "TESSERA_REQUIRE_MEMORY_BINDING is on: send session_id with memory_state or memory_hash"
+    return f"No token was issued for agent '{req.agent_id}' and tool '{tool}'"
+
+
 @app.post("/tokens/request")
 def request_token(req: TokenRequest, request: Request, _: bool = Header(None),
                   authorization: Optional[str] = Header(None)):
@@ -1177,7 +1200,7 @@ def request_token(req: TokenRequest, request: Request, _: bool = Header(None),
         
         # Check if token was generated
         if token is None:
-            raise HTTPException(400, f"Agent '{req.agent_id}' not found or not authorized for '{requested_tool}'")
+            raise HTTPException(400, _why_no_token(agent, requested_tool, req))
         
         # Extract token data
         token_str = token.token if hasattr(token, 'token') else None
@@ -1982,8 +2005,9 @@ def delegate_token(req: DelegateRequest):
 
 
 @app.get("/tokens/delegations")
-def list_delegations(limit: int = 100):
-    """List active in-memory delegation records for live dashboard views."""
+def list_delegations(limit: int = 100, authorization: Optional[str] = Header(None)):
+    """List active in-memory delegation records for live dashboard views (admin)."""
+    verify_admin(authorization)
     rows = []
     for jti, delegated in delegation_chain._delegations.items():
         chain = delegated.delegation_chain if isinstance(delegated.delegation_chain, list) else []
@@ -2034,11 +2058,15 @@ if __name__ == "__main__":
     certfile = os.getenv("TESSERA_TLS_CERTFILE") or os.getenv("TLS_CERTFILE")
     keyfile = os.getenv("TESSERA_TLS_KEYFILE") or os.getenv("TLS_KEYFILE")
     scheme = "https" if certfile and keyfile else "http"
-    print(f"   Listening: {scheme}://0.0.0.0:{api_port}")
+    bind_host = os.getenv("ARTO_BIND_HOST", "127.0.0.1")
+    if bind_host not in ("127.0.0.1", "localhost", "::1") and token_gen.uses_public_fallback():
+        raise SystemExit("Refusing to serve other computers with the published development secret. "
+                         "Set TESSERA_SECRET_KEY, or run scripts/init_env.sh.")
+    print(f"   Listening: {scheme}://{bind_host}:{api_port}")
     print("=" * 70)
 
     ssl_kwargs = {}
     if certfile and keyfile:
         ssl_kwargs = {"ssl_certfile": certfile, "ssl_keyfile": keyfile}
 
-    uvicorn.run(app, host="0.0.0.0", port=api_port, log_level="info", **ssl_kwargs)
+    uvicorn.run(app, host=bind_host, port=api_port, log_level="info", **ssl_kwargs)

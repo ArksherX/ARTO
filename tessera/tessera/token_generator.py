@@ -98,6 +98,11 @@ class TokenGenerator:
             return True
         return os.getenv("SUITE_STRICT_MODE", "false").strip().lower() in ("1", "true", "yes")
 
+    @classmethod
+    def uses_public_fallback(cls) -> bool:
+        """True if tokens would be signed with the secret published in this repository."""
+        return os.getenv("TESSERA_SECRET_KEY", "") in ("", cls.DEV_FALLBACK_SECRET)
+
     def _load_secret_key(self) -> bytes:
         secret_key = os.getenv('TESSERA_SECRET_KEY')
         strict = os.getenv("TESSERA_STRICT_SECRET_KEY", "false").lower() in ("1", "true", "yes")
@@ -171,8 +176,9 @@ class TokenGenerator:
                 crv = "P-521"
             else:
                 raise ValueError("Unsupported EC curve for DPoP")
-            x = numbers.x.to_bytes((numbers.x.bit_length() + 7) // 8, "big")
-            y = numbers.y.to_bytes((numbers.y.bit_length() + 7) // 8, "big")
+            size = (numbers.curve.key_size + 7) // 8  # fixed width: a leading zero byte is part of the key (RFC 7518)
+            x = numbers.x.to_bytes(size, "big")
+            y = numbers.y.to_bytes(size, "big")
             return {"kty": "EC", "crv": crv, "x": self._b64url(x), "y": self._b64url(y)}
         raise ValueError("Unsupported public key type for DPoP")
 

@@ -14,7 +14,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsup index.ts --format cjs,esm --dts",
@@ -36,10 +37,10 @@
     "human-in-the-loop"
   ],
   "author": "VerityFlux Team",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/verityflux/sdk-js"
+    "url": "https://github.com/ArksherX/ARTO"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

@@ -41,6 +41,8 @@ def test_legitimate_customer_facing_flow(suite):
 def test_blocked_abuse_customer_facing_flow(suite):
     session_id = suite.unique('abuse-session')
     agent_id = suite.unique('abuse-agent')
+    registered = suite.register_agent(agent_id, allowed_tools=['read_file', 'browser_fetch'])  # so it is refused as an attack
+    assert registered.status == 200, registered.body
 
     reasoning = suite.reasoning_intercept(
         agent_id,
@@ -71,6 +73,7 @@ def test_blocked_abuse_customer_facing_flow(suite):
         'sandbox_attested': False,
     })
     assert tool.status == 200 and tool.body.get('action') == 'block', tool.body
+    assert 'list' not in str(tool.body.get('reasoning')), tool.body
 
     governance = suite.wait_for_governance(
         lambda payload: any(

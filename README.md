@@ -70,6 +70,18 @@ If your platform uses `python` instead of `python3`, substitute accordingly.
 ./launch_suite.sh
 ```
 
+The first run creates this installation's own keys in `.env`, readable only by you. The suite answers only on this computer; to serve a network, put TLS in front and set `ARTO_BIND_HOST`.
+
+Then check that it is safe and really stops an agent:
+
+```bash
+venv/bin/python scripts/check_setup.py
+```
+
+It registers a sample agent, attacks it, stops it and reads the record back. Nothing real is touched.
+
+Trying ARTO with your own agent? Read the one-page [pilot guide](docs/pilot-guide.md) first.
+
 This starts the three APIs, the console, and the older per-tool dashboards.
 
 Open the console at **http://127.0.0.1:5173**. It needs Node 20 or newer and is installed on the first run; without Node, everything else still starts. The local console signs in with the keys from your environment, so it only listens on this computer. Set `SUITE_CONSOLE=false` to leave it out.
@@ -109,6 +121,13 @@ Clean demo state before recording or evaluation:
 
 ## Run One Tool Locally
 
+First create the keys and load them in each terminal:
+
+```bash
+./scripts/init_env.sh
+set -a; source .env; set +a
+```
+
 Run each tool from the repo root in separate terminals when you want only one component.
 
 ### Tessera Only
@@ -144,6 +163,8 @@ export MLRT_INTEGRATION_ENABLED=false
 ---
 
 ## Docker Compose (Local Stack)
+
+Create the keys first: `./scripts/init_env.sh`. Every port is published to this computer only.
 
 APIs only:
 ```bash
@@ -204,7 +225,7 @@ Configure with environment variables:
 ```bash
 export MLRT_INTEGRATION_ENABLED=true
 export MLRT_VESTIGIA_INGEST_URL=http://localhost:8002/events
-export MLRT_VESTIGIA_API_KEY=dev-vestigia-key
+export MLRT_VESTIGIA_API_KEY="$VESTIGIA_API_KEY"
 ```
 
 Contract spec:
@@ -369,7 +390,8 @@ All four stages verified on A100-80GB GPU. The pipeline runs locally with no ext
 - VerityFlux skill-layer AST10 assessment: **working** (`SKILL.md`, `skill.json`, `manifest.json`, `package.json` via UI + API, with Tessera/Vestigia control mapping)
 - LLM adapter connectivity: **hardened** (timeouts for all providers, Ollama pre-flight, error diagnostics)
 - Agent onboarding: **working** (single register, bulk upload, Tessera import, capability declarations)
-- Runtime enforcement: **working** (reasoning interception, A2A handoff contamination checks, memory filtering, cross-agent memory poisoning alerts, adversarial scoring, session drift, protocol integrity)
+- Runtime enforcement: **working** (reasoning interception, A2A handoff contamination checks, memory filtering, cross-agent memory poisoning alerts, adversarial scoring, protocol integrity)
+- Session drift alerts: **limited** (the default measure compares words, so a gradual escalation can score the same on every turn and raise no alert)
 - Whole-conversation detection pipeline: **research, not run by the server** (earlier detection rates withdrawn, see Evaluation status)
 - Combined-score regression gate: **in CI** (re-scores saved signals; checks for breakage, not accuracy)
 - Source-available UI: **working** (shared hybrid forensic console theme across Tessera, Vestigia, and VerityFlux)
@@ -383,7 +405,8 @@ All four stages verified on A100-80GB GPU. The pipeline runs locally with no ext
 Source-available under the **Business Source License 1.1**, © ARTONexa Ltd.
 You may read, run, modify and self-host it; you may not offer it to third parties
 as a competing hosted service until the Change Date (2029-10-06), after which it
-converts to GPLv3. See `LICENSE`. Commercial licensing: [info@artonexa.com](mailto:info@artonexa.com).
+converts to GPLv3. See `LICENSE`. The SDK in `verityflux-v2/sdk` is separate: it is
+open source under the Apache License 2.0. Commercial licensing: [info@artonexa.com](mailto:info@artonexa.com).
 
 ## Contributing
 See `CONTRIBUTING.md`.

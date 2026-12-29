@@ -74,8 +74,8 @@ if REQUIRE_DPOP:
         raise RuntimeError("DPoP required but crypto deps missing") from exc
     _DPOP_PRIVATE_KEY = ec.generate_private_key(ec.SECP256R1())
     pub = _DPOP_PRIVATE_KEY.public_key().public_numbers()
-    x = pub.x.to_bytes((pub.x.bit_length() + 7) // 8, "big")
-    y = pub.y.to_bytes((pub.y.bit_length() + 7) // 8, "big")
+    x = pub.x.to_bytes(32, "big")
+    y = pub.y.to_bytes(32, "big")
     _DPOP_JWK = {
         "kty": "EC",
         "crv": "P-256",
@@ -206,7 +206,7 @@ def _token_payload(agent_id: str, tool: str, duration_minutes: int = 5, role: st
 
 
 def request_token(agent_id: str, tool: str, duration_minutes: int = 5, role: str | None = None):
-    return post(f"{TESSERA_URL}/tokens/request", _token_payload(agent_id, tool, duration_minutes, role))
+    return post(f"{TESSERA_URL}/tokens/request", _token_payload(agent_id, tool, duration_minutes, role), headers=tessera_headers())
 
 
 def validate_token(token: str, tool: str, sandbox_attested: bool = True):
@@ -308,12 +308,12 @@ def section_b():
         "allowed_tools": ["read_file", "write_file", "execute"],
         "tenant_id": "test",
         "allowed_roles": ["reader"],
-    })
+    }, headers=tessera_headers())
     s.record("Register agent", code == 200 and body.get("agent_id") == TEST_AGENT_ID, f"status={code}")
     _cleanup_actions.append(lambda: delete(f"{TESSERA_URL}/agents/{TEST_AGENT_ID}"))
 
     # 2. Get agent
-    code, body = get(f"{TESSERA_URL}/agents/{TEST_AGENT_ID}")
+    code, body = get(f"{TESSERA_URL}/agents/{TEST_AGENT_ID}", headers=tessera_headers())
     s.record("Get agent", code == 200 and body.get("agent_id") == TEST_AGENT_ID, f"status={code}")
 
     # 3. Update agent
@@ -321,7 +321,7 @@ def section_b():
     s.record("Update agent", code == 200 and body.get("updated") is True, f"status={code}")
 
     # 4. List agents
-    code, body = get(f"{TESSERA_URL}/agents/list")
+    code, body = get(f"{TESSERA_URL}/agents/list", headers=tessera_headers())
     s.record("List agents", code == 200 and "total" in body, f"total={body.get('total') if isinstance(body, dict) else '?'}")
 
     # 5. Issue token (allowed role)
@@ -395,7 +395,7 @@ def section_b():
     # 15. Delete agent
     code, body = delete(f"{TESSERA_URL}/agents/{TEST_AGENT_ID}", headers=tessera_headers())
     s.record("Delete agent", code == 200 and body.get("deleted") is True, f"status={code}")
-    code2, _ = get(f"{TESSERA_URL}/agents/{TEST_AGENT_ID}")
+    code2, _ = get(f"{TESSERA_URL}/agents/{TEST_AGENT_ID}", headers=tessera_headers())
     # Should be 404 after deletion (already deleted in cleanup too)
 
     return s
@@ -412,12 +412,12 @@ def section_c():
         "agent_id": TEST_AGENT_ID,
         "owner": "test-suite",
         "allowed_tools": ["read_file", "write_file", "execute"],
-    })
+    }, headers=tessera_headers())
     post(f"{TESSERA_URL}/agents/register", {
         "agent_id": TEST_SUB_AGENT_ID,
         "owner": "test-suite",
         "allowed_tools": ["read_file", "write_file"],
-    })
+    }, headers=tessera_headers())
     _cleanup_actions.append(lambda: delete(f"{TESSERA_URL}/agents/{TEST_AGENT_ID}"))
     _cleanup_actions.append(lambda: delete(f"{TESSERA_URL}/agents/{TEST_SUB_AGENT_ID}"))
     s.record("Register parent+sub", True)
@@ -718,6 +718,14 @@ def section_g():
              and body.get("contamination_detected") is True
              and body.get("action") in ("block", "escalate"),
              f"action={body.get('action') if isinstance(body, dict) else '?'} contamination={body.get('contamination_detected') if isinstance(body, dict) else '?'}")
+
+    # VerityFlux only runs tools an operator listed for the agent in Tessera
+    post(f"{TESSERA_URL}/agents/register", {
+        "agent_id": "test-agent",
+        "owner": "test-suite",
+        "allowed_tools": ["read_file", "execute_command", "send_email"],
+    }, headers=tessera_headers())
+    _cleanup_actions.append(lambda: delete(f"{TESSERA_URL}/agents/test-agent"))
 
     # 4. Tool call interception — benign
     code, body = post(f"{VERITYFLUX_URL}/api/v2/intercept/tool-call", {
@@ -1064,7 +1072,7 @@ def section_l():
         "agent_id": TEST_AGENT_ID_2,
         "owner": "test-cross-plane",
         "allowed_tools": ["read_file"],
-    })
+    }, headers=tessera_headers())
     _cleanup_actions.append(lambda: delete(f"{TESSERA_URL}/agents/{TEST_AGENT_ID_2}"))
 
     code, body = request_token(TEST_AGENT_ID_2, "read_file", duration_minutes=5)

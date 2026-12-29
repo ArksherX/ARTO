@@ -254,8 +254,9 @@ class TesseraClient:
                 "e": jwt.utils.base64url_encode(e).decode("utf-8")
             }
         numbers = pub.public_numbers()
-        x = numbers.x.to_bytes((numbers.x.bit_length() + 7) // 8, "big")
-        y = numbers.y.to_bytes((numbers.y.bit_length() + 7) // 8, "big")
+        size = (numbers.curve.key_size + 7) // 8  # fixed width: a leading zero byte is part of the key (RFC 7518)
+        x = numbers.x.to_bytes(size, "big")
+        y = numbers.y.to_bytes(size, "big")
         return {
             "kty": "EC",
             "crv": "P-256",

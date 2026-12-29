@@ -53,6 +53,7 @@ stripe==17.2.0
 # =============================================================================
 slack-sdk==3.53.0
 atlassian-python-api==5.0.10  # Jira
+soupsieve>=4.0.0  # comes in through the line above; older versions have known faults
 twilio==9.14.1
 httpx==0.29.0
 aiohttp==3.14.5

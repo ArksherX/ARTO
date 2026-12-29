@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 ARTONexa Ltd.
+# SPDX-License-Identifier: Apache-2.0
 """
 VerityFlux - LangChain Integration
 Seamlessly integrate VerityFlux security controls with LangChain agents
@@ -19,7 +21,7 @@ Usage:
     
     # Option 1: Callback-based monitoring
     handler = VerityFluxCallbackHandler(
-        api_url="http://localhost:8000",
+        api_url="http://localhost:8003",
         api_key="vf_your_key",
         agent_name="my-langchain-agent"
     )
@@ -114,7 +116,7 @@ class VerityFluxCallbackHandler(BaseCallbackHandler):
     def __init__(
         self,
         client: VerityFluxClient = None,
-        api_url: str = "http://localhost:8000",
+        api_url: str = "http://localhost:8003",
         api_key: str = None,
         agent_name: str = "langchain-agent",
         agent_id: str = None,
@@ -499,7 +501,7 @@ class VerityFluxAgentExecutor:
         agent: Any,
         tools: List["BaseTool"],
         client: VerityFluxClient = None,
-        api_url: str = "http://localhost:8000",
+        api_url: str = "http://localhost:8003",
         api_key: str = None,
         agent_name: str = "langchain-agent",
         secure_tools: bool = True,
@@ -645,7 +647,7 @@ class VerityFluxAgentExecutor:
 def create_secure_agent(
     agent: Any,
     tools: List["BaseTool"],
-    api_url: str = "http://localhost:8000",
+    api_url: str = "http://localhost:8003",
     api_key: str = None,
     agent_name: str = "langchain-agent",
     high_risk_tools: List[str] = None,

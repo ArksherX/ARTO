@@ -914,7 +914,7 @@
     },
     "/agents/list": {
       "get": {
-        "description": "List all agents with full identity records.",
+        "description": "List all agents with full identity records (admin).",
         "operationId": "list_agents_agents_list_get",
         "parameters": [
           {
@@ -931,6 +931,22 @@
                 }
               ],
               "title": "Tenant Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
             }
           }
         ],
@@ -1082,7 +1098,7 @@
         "summary": "Delete Agent"
       },
       "get": {
-        "description": "Get a single agent's full identity record.",
+        "description": "Get a single agent's full identity record (admin, or the agent itself).",
         "operationId": "get_agent_agents__agent_id__get",
         "parameters": [
           {
@@ -1108,6 +1124,22 @@
                 }
               ],
               "title": "Tenant Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
             }
           }
         ],
@@ -1198,6 +1230,7 @@
     },
     "/agents/{agent_id}/keys": {
       "get": {
+        "description": "An agent's public keys (admin, or the agent itself).",
         "operationId": "list_agent_keys_agents__agent_id__keys_get",
         "parameters": [
           {
@@ -1223,6 +1256,22 @@
                 }
               ],
               "title": "Tenant Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
             }
           }
         ],
@@ -1753,7 +1802,7 @@
     },
     "/tokens/delegations": {
       "get": {
-        "description": "List active in-memory delegation records for live dashboard views.",
+        "description": "List active in-memory delegation records for live dashboard views (admin).",
         "operationId": "list_delegations_tokens_delegations_get",
         "parameters": [
           {
@@ -1764,6 +1813,22 @@
               "default": 100,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
             }
           }
         ],

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 ARTONexa Ltd.
+# SPDX-License-Identifier: Apache-2.0
 """
 VerityFlux - CrewAI Integration
 
@@ -38,7 +40,7 @@ from .guard import check, guard_function, log_event, refusal, report
 
 def secure_tool(
     client: VerityFluxClient = None,
-    api_url: str = "http://localhost:8000",
+    api_url: str = "http://localhost:8003",
     api_key: str = None,
     require_approval: bool = False,
     approval_timeout: float = 300,
@@ -83,7 +85,7 @@ def _secure_one(inner: Any, client: VerityFluxClient, always_approve: bool, appr
 def create_secure_crew(
     agents_config: List[Dict[str, Any]],
     tasks_config: List[Dict[str, Any]],
-    api_url: str = "http://localhost:8000",
+    api_url: str = "http://localhost:8003",
     api_key: str = None,
     crew_name: str = None,
     client: VerityFluxClient = None,

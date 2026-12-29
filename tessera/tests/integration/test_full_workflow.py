@@ -15,8 +15,8 @@ from tessera.gatekeeper import Gatekeeper, AccessDecision
 def _dpop_proof(private_key, url: str, method: str = "POST") -> str:
     """Same shape as tests/test_dpop_validation.py."""
     pub = private_key.public_key().public_numbers()
-    x = pub.x.to_bytes((pub.x.bit_length() + 7) // 8, "big")
-    y = pub.y.to_bytes((pub.y.bit_length() + 7) // 8, "big")
+    x = pub.x.to_bytes(32, "big")
+    y = pub.y.to_bytes(32, "big")
     jwk = {"kty": "EC", "crv": "P-256",
            "x": jwt.utils.base64url_encode(x).decode("utf-8"),
            "y": jwt.utils.base64url_encode(y).decode("utf-8")}

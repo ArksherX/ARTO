@@ -148,11 +148,11 @@ st.markdown("""
 def init_session_state():
     """Initialize session state variables"""
     default_vf_api_base = os.getenv("VERITYFLUX_API_BASE", "http://localhost:8003")
-    default_vf_api_key = os.getenv("VERITYFLUX_API_KEY", "vf_admin_demo_key")
+    default_vf_api_key = os.getenv("VERITYFLUX_API_KEY", "")
     default_vestigia_api_base = os.getenv("VESTIGIA_API_BASE", "http://localhost:8002")
     default_vestigia_api_key = os.getenv("VESTIGIA_API_KEY", "")
     default_tessera_api_base = os.getenv("TESSERA_API_BASE", "http://localhost:8001")
-    default_tessera_api_key = os.getenv("TESSERA_API_KEY", "")
+    default_tessera_api_key = os.getenv("TESSERA_API_KEY") or os.getenv("TESSERA_ADMIN_KEY", "")
 
     if 'authenticated' not in st.session_state:
         st.session_state.authenticated = False
@@ -1042,6 +1042,9 @@ def load_tessera_registry_agents() -> Dict[str, Any]:
     # Try Tessera API first (works even on separate machines)
     try:
         req = urllib.request.Request(f"{tessera_api}/agents/list")
+        tessera_key = os.getenv("TESSERA_API_KEY") or os.getenv("TESSERA_ADMIN_KEY", "")
+        if tessera_key:
+            req.add_header("Authorization", f"Bearer {tessera_key}")
         with urllib.request.urlopen(req, timeout=5) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         agents_list = data.get("agents", [])
@@ -4423,7 +4426,7 @@ def page_delegation_chain():
     tab1, tab2 = st.tabs(["Active Delegations", "Delegation Tree"])
     delegations = api_get_tessera_delegations(
         st.session_state.get("tessera_api_url", os.getenv("TESSERA_API_BASE", "http://localhost:8001")),
-        st.session_state.get("tessera_api_key", os.getenv("TESSERA_API_KEY", "")),
+        st.session_state.get("tessera_api_key", os.getenv("TESSERA_API_KEY") or os.getenv("TESSERA_ADMIN_KEY", "")),
         limit=200,
     )
 
@@ -5079,7 +5082,7 @@ def _e2e_step(steps, num, description, ok, detail="", response=None):
 def _e2e_legitimate(vf_base, vf_key, tessera_base, vestigia_base, scan_target_cfg=None):
     steps = []
     agent_id = f"e2e-bench-legit-{int(time.time())}"
-    tessera_key = "tessera-demo-key-change-in-production"
+    tessera_key = os.getenv("TESSERA_ADMIN_KEY", "")
 
     try:
         # 1. Register agent in Tessera

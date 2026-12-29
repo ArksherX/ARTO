@@ -970,7 +970,8 @@ async def correlate_session(
     session nobody established, so a reader can tell a real thread from a
     partial one rather than being asked to trust it.
     """
-    correlator = EventCorrelator(ledger=_get_ledger())
+    correlator = EventCorrelator(
+        ledger=_get_ledger(), tenant_id=getattr(request.state, "tenant_id", None) if MULTI_TENANT else None)
     timeline = correlator.correlate_by_session(session_id)
 
     synthetic = 0
@@ -1011,7 +1012,8 @@ async def correlate_agent(
     agent_id: str,
 ):
     """Every event for one agent, across all three tools, in order."""
-    correlator = EventCorrelator(ledger=_get_ledger())
+    correlator = EventCorrelator(
+        ledger=_get_ledger(), tenant_id=getattr(request.state, "tenant_id", None) if MULTI_TENANT else None)
     timeline = correlator.correlate_by_agent(agent_id)
     return {
         "agent_id": agent_id,
@@ -1833,7 +1835,7 @@ if __name__ == "__main__":
 
     uvicorn.run(
         "api_server:app",
-        host="0.0.0.0",
+        host=os.getenv("ARTO_BIND_HOST", "127.0.0.1"),
         port=int(os.getenv("VESTIGIA_PORT", "8002")),
         reload=os.getenv("VESTIGIA_MODE", "production") == "development",
         log_level="info",

@@ -118,7 +118,7 @@ bash
 ./launch_production.sh
 
 # Services available at:
-# - API: http://localhost:8000
+# - API: http://localhost:8001
 # - Dashboard: http://localhost:8501
 # - PostgreSQL: localhost:5432
 # - Redis: localhost:6379
@@ -155,5 +155,5 @@ bash
 📞 Support
 For enterprise support and deployment assistance:
 •	Documentation: /docs
-•	API Reference: http://localhost:8000/docs
-•	Health Check: http://localhost:8000/health
+•	API Reference: http://localhost:8001/docs
+•	Health Check: http://localhost:8001/health

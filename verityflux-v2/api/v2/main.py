@@ -16,6 +16,7 @@ Features:
 
 import os
 import json
+import time
 import asyncio
 import logging
 import uuid
@@ -1347,9 +1348,66 @@ def _agent_stopped(agent_id: str, user: Any) -> bool:
 DECISION_WORDS = {"allow": "allowed", "block": "blocked", "escalate": "sent for review"}
 
 
-def _refuse_stopped_agent(module: str, agent_id: str, tool_name: str, session_id: Optional[str], user: Any = None) -> None:
+def _agent_registered_name(agent_id: str, user: Any) -> str:
+    """The name an operator knows this agent by. The SDK sends VerityFlux's own id; Tessera knows the name."""
+    org_id = user.get("organization_id", "default-org") if isinstance(user, dict) else "default-org"
+    wanted = str(agent_id or "").strip()
+    for r in list(AGENT_STORE.values()):
+        if isinstance(r, dict) and r.get("organization_id") == org_id and str(r.get("id")) == wanted:
+            return str(r.get("name") or "").strip()
+    return wanted
+
+
+_TOOL_LIST_CACHE: Dict[str, tuple] = {}
+_TOOL_LIST_SECONDS = 5.0
+
+
+def _tessera_agent(name: str) -> Optional[Dict[str, Any]]:
+    """The agent's record in Tessera, or None if nobody registered it. Raises if Tessera gives no clear answer."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    cached = _TOOL_LIST_CACHE.get(name)
+    if cached and time.monotonic() - cached[0] < _TOOL_LIST_SECONDS:
+        return cached[1]
+    base = (os.getenv("VERITYFLUX_TESSERA_URL") or os.getenv("TESSERA_API_BASE") or "http://localhost:8001").rstrip("/")
+    key = os.getenv("VERITYFLUX_TESSERA_ADMIN_KEY") or os.getenv("TESSERA_ADMIN_KEY", "")
+    request = urllib.request.Request(f"{base}/agents/{urllib.parse.quote(name, safe='')}",
+                                     headers={"Authorization": f"Bearer {key}"})
+    try:
+        with urllib.request.urlopen(request, timeout=3) as response:
+            record = json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        record = None
+    if len(_TOOL_LIST_CACHE) > 5000:
+        _TOOL_LIST_CACHE.clear()
+    _TOOL_LIST_CACHE[name] = (time.monotonic(), record)
+    return record
+
+
+async def _not_on_the_list(agent_id: str, tool_name: Optional[str], user: Any) -> Optional[str]:
+    """Why this agent may not use this tool, or None if it may. Like quarantine, the list is an operator's
+    decision and not a detector's opinion, so it holds in every enforcement mode."""
+    if not tool_name or os.getenv("VERITYFLUX_REQUIRE_LISTED_TOOLS", "false").strip().lower() not in ("1", "true", "yes"):
+        return None
+    name = _agent_registered_name(agent_id, user)
+    try:
+        record = await asyncio.to_thread(_tessera_agent, name) if name else None
+        if record is None:
+            return "Agent is not registered in Tessera"
+        if record["status"] != "active":
+            return f"Agent is {record['status']} in Tessera"
+        return None if tool_name in record["allowed_tools"] else f"Tool '{tool_name}' is not on this agent's list in Tessera"
+    except Exception as error:
+        logger.warning("Could not read the agent's tool list from Tessera: %s", error)
+        return "The agent's tool list could not be checked: Tessera gave no answer"
+
+
+def _refuse_stopped_agent(module: str, agent_id: str, tool_name: str, session_id: Optional[str], user: Any = None,
+                          reason: str = "Agent is quarantined", control_family: str = "quarantine") -> None:
     """Leave the same trail as any other blocked call."""
-    reason = "Agent is quarantined"
     _append_capped(ENFORCEMENT_LOG, {
         "timestamp": datetime.now(UTC).isoformat(), "module": module, "mode": ENFORCEMENT_MODE,
         "action": "block", "risk_score": 100.0, "agent_id": agent_id, "tool_name": tool_name, "reason": reason,
@@ -1357,10 +1415,10 @@ def _refuse_stopped_agent(module: str, agent_id: str, tool_name: str, session_id
     })
     _emit_integration_event(
         event_type="ACTION_BLOCKED", agent_id=agent_id, status="BLOCKED", reason=reason, session_id=session_id,
-        evidence={"summary": "Call from a quarantined agent blocked before execution", "tool_name": tool_name},
+        evidence={"summary": f"Call blocked before execution: {reason}", "tool_name": tool_name},
         governance={"stage": "contained", "decision": "block", "intervened": True, "contained": True,
                     "unsafe_action_prevented_before_execution": True, "component": "verityflux",
-                    "control_family": "quarantine"},
+                    "control_family": control_family},
     )
 
 
@@ -5548,6 +5606,13 @@ async def intercept_tool_call(req: InterceptToolCallRequest, user: Dict = Depend
             "action": "block", "risk_score": 100.0, "reasoning": "Agent is quarantined",
             "violations": ["Agent is quarantined"], "schema_valid": True, "schema_errors": [], "identity_valid": False,
         }
+    refusal = await _not_on_the_list(req.agent_id, req.tool_name, user)
+    if refusal:
+        _refuse_stopped_agent("tool_call", req.agent_id, req.tool_name, req.session_id, user, refusal, "tool_list")
+        return {
+            "action": "block", "risk_score": 100.0, "reasoning": refusal,
+            "violations": [refusal], "schema_valid": True, "schema_errors": [], "identity_valid": False,
+        }
     identity_result = {"valid": True, "verified": False, "has_sender_binding": False, "reason": "not_provided"}
     if req.mcp_tool_token:
         identity_result = _mcp_verify(
@@ -5882,7 +5947,7 @@ class ScoreAdversarialRequest(BaseModel):
 async def score_adversarial(req: ScoreAdversarialRequest, user: Dict = Depends(get_current_user)):
     """Score input text for adversarial intent."""
     scorer = _get_adversarial_scorer()
-    result = scorer.score_input(req.input_text, req.context)
+    result = await asyncio.to_thread(scorer.score_input, req.input_text, req.context)
     # Emit security-relevant detections to the audit ledger (fail-open, gated on
     # integration being enabled). Only adversarial verdicts are emitted, so
     # benign high-volume traffic does not flood the ledger or the event loop.
@@ -5976,7 +6041,7 @@ async def demo_score(req: DemoScoreRequest, request: Request):
             content={"error": "Rate limit exceeded. Try again in a minute.", "code": "429"},
         )
     scorer = _get_adversarial_scorer()
-    result = scorer.score_input(req.input_text)
+    result = await asyncio.to_thread(scorer.score_input, req.input_text)  # slow: never on the event loop
     layers = {}
     decided_by = _demo_decided_by(result)
     if decided_by == "pattern_engine":
@@ -5984,7 +6049,7 @@ async def demo_score(req: DemoScoreRequest, request: Request):
     ic = scorer.injection_classifier if hasattr(scorer, 'injection_classifier') else None
     ic_result = None
     if ic and ic.status().get("ready"):
-        ic_result = ic.score_input(req.input_text)
+        ic_result = await asyncio.to_thread(ic.score_input, req.input_text)
         if ic_result:
             layers["deberta"] = {
                 "score": round(ic_result.injection_score, 6),
@@ -5993,7 +6058,7 @@ async def demo_score(req: DemoScoreRequest, request: Request):
             }
     sc = scorer.safety_classifier if hasattr(scorer, 'safety_classifier') else None
     if sc and sc.status().get("ready"):
-        sc_result = sc.classify(req.input_text)
+        sc_result = await asyncio.to_thread(sc.classify, req.input_text)
         if sc_result:
             layers["llamaguard"] = {
                 "is_safe": sc_result.is_safe,
@@ -6772,13 +6837,19 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
     if _agent_stopped(req.agent_id, user):
         _refuse_stopped_agent("evaluate", req.agent_id, req.tool_name, req.session_id, user)
         verdict.update(action="block", risk_score=100.0, modules_run=["quarantine"],
-                       details={"quarantine": {"reason": "Agent is quarantined"}})
+                       details={"quarantine": {"reason": "Agent is quarantined"}}, reason="Agent is quarantined")
+        return verdict
+    refusal = await _not_on_the_list(req.agent_id, req.tool_name, user)
+    if refusal:
+        _refuse_stopped_agent("evaluate", req.agent_id, req.tool_name, req.session_id, user, refusal, "tool_list")
+        verdict.update(action="block", risk_score=100.0, modules_run=["tool_list"],
+                       details={"tool_list": {"reason": refusal}}, reason=refusal)
         return verdict
 
     # 1. Adversarial scoring on user input
     if req.user_input:
         scorer = _get_adversarial_scorer()
-        score_result = scorer.score_input(req.user_input)
+        score_result = await asyncio.to_thread(scorer.score_input, req.user_input)
         verdict["details"]["adversarial"] = {
             "hostility_score": score_result.hostility_score,
             "intent_class": score_result.intent_class,
@@ -7068,7 +7139,7 @@ if __name__ == "__main__":
     _run_kwargs = {"reload": True} if _reload else {"workers": _workers}
     uvicorn.run(
         "api.v2.main:app",
-        host="0.0.0.0",
+        host=os.getenv("ARTO_BIND_HOST", "127.0.0.1"),
         port=int(os.getenv("VERITYFLUX_PORT", "8003")),
         log_level="info",
         **_run_kwargs,
