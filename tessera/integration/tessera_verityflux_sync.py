@@ -76,7 +76,7 @@ class TesseraVerityFluxSync:
 # Example usage
 if __name__ == "__main__":
     sync = TesseraVerityFluxSync(
-        tessera_api_url="http://localhost:8000",
+        tessera_api_url="http://localhost:8001",
         api_key=os.getenv('TESSERA_API_KEY')
     )
     

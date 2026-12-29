@@ -17,6 +17,7 @@ and the caller proceeds to the next scoring layer.
 import logging
 import os
 import re
+import threading
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -75,6 +76,7 @@ class SafetyClassifier:
         self._model = None
         self._ready = False
         self._failed = False
+        self._load_lock = threading.Lock()  # requests run in threads; load the model once
         if self.sagemaker_endpoint:
             self._mode = "remote"
         elif self.endpoint_url:
@@ -119,16 +121,24 @@ class SafetyClassifier:
             self._ready = True
             return True
 
+        with self._load_lock:
+            return self._ready or (not self._failed and self._load())
+
+    def _load(self) -> bool:
         try:
             from transformers import AutoTokenizer, AutoModelForCausalLM
             import torch
 
+            # The weights are gigabytes. Fetching them while an agent waits for a verdict would hang its call,
+            # so use what is already on this computer unless the operator asked for the download.
+            local_only = os.getenv("VERITYFLUX_SAFETY_DOWNLOAD", "false").strip().lower() not in ("1", "true", "yes")
             log.info("Loading safety classifier: %s", self.model_id)
-            self._tokenizer = AutoTokenizer.from_pretrained(self.model_id)
+            self._tokenizer = AutoTokenizer.from_pretrained(self.model_id, local_files_only=local_only)
             self._model = AutoModelForCausalLM.from_pretrained(
                 self.model_id,
                 torch_dtype=torch.bfloat16,
                 device_map="cpu",
+                local_files_only=local_only,
             )
             self._model.eval()
             self._ready = True

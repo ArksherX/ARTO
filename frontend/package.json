@@ -2,6 +2,7 @@
   "name": "arto-frontend",
   "private": true,
   "version": "0.1.0",
+  "license": "BUSL-1.1",
   "type": "module",
   "description": "ARTO suite console — production frontend (Tessera, Vestigia, VerityFlux).",
   "scripts": {

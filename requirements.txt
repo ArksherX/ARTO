@@ -71,6 +71,7 @@ ollama>=0.1.0
 # =============================================================================
 slack-sdk>=3.23.0
 atlassian-python-api>=3.41.0
+soupsieve>=4.0.0  # comes in through the line above; older versions have known faults
 twilio>=8.10.0
 feedparser>=6.0.0
 stripe>=7.0.0

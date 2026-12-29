@@ -164,7 +164,7 @@ def _token_payload(agent_id: str, tool: str, duration_minutes: int = 5) -> dict:
 
 
 def request_token(agent_id: str, tool: str, duration_minutes: int = 5):
-    return post(f"{TESSERA_URL}/tokens/request", _token_payload(agent_id, tool, duration_minutes))
+    return post(f"{TESSERA_URL}/tokens/request", _token_payload(agent_id, tool, duration_minutes), headers=tessera_headers())
 
 
 def validate_token(token: str, tool: str, sandbox_attested: bool = True):
@@ -247,7 +247,7 @@ def scenario_1():
             "owner": "e2e-test",
             "allowed_tools": ["read_file", "write_file", "search"],
             "tenant_id": "e2e",
-        })
+        }, headers=tessera_headers())
         sc.step("Register agent in Tessera",
                 code == 200 and isinstance(body, dict) and body.get("agent_id") == agent_id,
                 f"status={code}")
@@ -357,7 +357,7 @@ def scenario_2():
             "agent_id": agent_id,
             "owner": "e2e-test",
             "allowed_tools": ["read_file", "execute_command"],
-        })
+        }, headers=tessera_headers())
         post_ok = code == 200
         code, body = request_token(agent_id, "read_file", duration_minutes=10)
         token = body.get("token") if isinstance(body, dict) else None
@@ -506,12 +506,12 @@ def scenario_3():
             "agent_id": parent_id,
             "owner": "e2e-test",
             "allowed_tools": ["read_file", "write_file", "execute"],
-        })
+        }, headers=tessera_headers())
         code2, _ = post(f"{TESSERA_URL}/agents/register", {
             "agent_id": sub_id,
             "owner": "e2e-test",
             "allowed_tools": ["read_file", "write_file"],
-        })
+        }, headers=tessera_headers())
         sc.step("Register parent + sub-agent",
                 code1 == 200 and code2 == 200,
                 f"parent={code1} sub={code2}")
@@ -628,7 +628,7 @@ def scenario_4():
         "agent_id": agent_id,
         "owner": "e2e-test",
         "allowed_tools": ["read_file"],
-    })
+    }, headers=tessera_headers())
     reg_ok = code == 200
 
     code, body = request_token(agent_id, "read_file", duration_minutes=5)

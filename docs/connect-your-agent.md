@@ -4,16 +4,30 @@ One name ties an agent together across the suite. Use the same name in Tessera a
 
 ## 1. Register it in Tessera
 
-In the console, open **Tessera, Agent Registry** and register the agent with its owner and the tools it may use. Anything not listed is refused.
+In the console, open **Tessera, Agent Registry** and register the agent with its owner and the tools it may use. Anything not listed is refused: Tessera gives no token for it, and VerityFlux refuses the call. So are calls from an agent nobody registered. A change to the list takes up to five seconds to reach VerityFlux, and if VerityFlux can't reach Tessera it refuses.
+
+The list is checked when the suite runs together. VerityFlux on its own has no list to check; `VERITYFLUX_REQUIRE_LISTED_TOOLS` turns the check on or off.
+
+Without the console:
+
+```bash
+set -a; source .env; set +a
+curl -X POST http://localhost:8001/agents/register -H "Authorization: Bearer $TESSERA_ADMIN_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"agent_id": "support-agent", "owner": "you", "allowed_tools": ["read_file", "send_email"]}'
+```
 
 ## 2. Put VerityFlux in front of its tools
 
+The SDK is in `verityflux-v2/sdk`. Until it is published as a package, add that folder's parent to your path: `export PYTHONPATH=/path/to/ARTO/verityflux-v2`. Your key is `VERITYFLUX_API_KEY` in `.env`; give it to the agent's environment, never to the model.
+
 ```python
+import os
 from sdk.python.verityflux_sdk import VerityFluxClient
 
 client = VerityFluxClient(
     base_url="http://localhost:8003",
-    api_key="...",
+    api_key=os.environ["VERITYFLUX_API_KEY"],
     agent_name="support-agent",   # the name you registered
     session_id="ticket-1042",     # one per job; needed to follow secret data between calls
 )
@@ -102,4 +116,4 @@ One API key may make 1,200 checks a minute (`RATE_LIMIT_RUNTIME_PER_MINUTE`). A 
 
 **Vestigia, Stop an agent** suspends the agent in Tessera and quarantines it in VerityFlux. Tokens it already holds stop working at their next check, its sub-agents' delegated tokens stop too, and its tool calls are blocked. Registering again does not undo it; only **Restore** does.
 
-Quarantine works in every enforcement mode. Other blocks need `VERITYFLUX_ENFORCEMENT_MODE=enforce`.
+Quarantine works in every enforcement mode. Other blocks need `VERITYFLUX_ENFORCEMENT_MODE=enforce`, which is the default.

@@ -9,13 +9,13 @@ echo ""
 
 # Test 1: Health check
 echo "Test 1: Health Check"
-curl -s http://localhost:8000/health | jq .
+curl -s http://localhost:8001/health | jq .
 echo ""
 
 # Test 2: List agents
 echo "Test 2: List Agents"
 curl -s -H "Authorization: Bearer $TESSERA_API_KEY" \
-  http://localhost:8000/agents/list | jq .
+  http://localhost:8001/agents/list | jq .
 echo ""
 
 # Prepare DPoP public key (PEM -> single-line with \n escapes)
@@ -23,7 +23,7 @@ PUBLIC_KEY=$(awk 'NF {sub(/\r/,""); printf "%s\\n",$0;}' keys/public_key.pem)
 
 # Test 3: Request token (authorized)
 echo "Test 3: Request Token (Authorized - read_csv)"
-curl -s -X POST http://localhost:8000/tokens/request \
+curl -s -X POST http://localhost:8001/tokens/request \
   -H "Authorization: Bearer $TESSERA_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -38,7 +38,7 @@ echo ""
 
 # Test 4: Request token (unauthorized tool)
 echo "Test 4: Request Token (Unauthorized - terminal_exec)"
-curl -s -X POST http://localhost:8000/tokens/request \
+curl -s -X POST http://localhost:8001/tokens/request \
   -H "Authorization: Bearer $TESSERA_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{

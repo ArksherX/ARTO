@@ -76,7 +76,7 @@ sudo apt-get install docker.io docker-compose
 
 # 3. Wait for services to start
 # Then access:
-# - API: http://localhost:8000
+# - API: http://localhost:8001
 # - Dashboard: http://localhost:8501
 
 # What you get:
@@ -121,7 +121,7 @@ API_KEY = os.getenv('TESSERA_API_KEY')
 
 # Scenario 1: Normal operation
 print("Scenario 1: Normal Financial Bot")
-client = TesseraClient("http://localhost:8000", API_KEY, "agent_financial_bot_01")
+client = TesseraClient("http://localhost:8001", API_KEY, "agent_financial_bot_01")
 
 @client.with_tessera_auth(tool="read_csv")
 def analyze_report(file):

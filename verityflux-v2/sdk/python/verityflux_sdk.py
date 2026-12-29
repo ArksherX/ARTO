@@ -366,7 +366,7 @@ class VerityFluxClient:
                 risk_score=risk_score, risk_level=risk_level,
             )
         if decision == "block":
-            raise ActionDenied(reason=f"Blocked by policy (risk {risk_score:.0f})", violations=list(modules))
+            raise ActionDenied(reason=verdict.get("reason") or f"Blocked by policy (risk {risk_score:.0f})", violations=list(modules))
         if decision == "escalate":
             approval = self._request("POST", "/api/v1/approvals", json_data={
                 "agent_id": self.agent_id,

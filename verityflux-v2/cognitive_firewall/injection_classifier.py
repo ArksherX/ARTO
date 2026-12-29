@@ -11,6 +11,7 @@ and the caller proceeds to the next scoring layer. Never blocks startup.
 
 import logging
 import os
+import threading
 from dataclasses import dataclass
 from typing import Optional
 
@@ -46,6 +47,7 @@ class InjectionClassifier:
         self._tokenizer = None
         self._ready = False
         self._failed = False
+        self._load_lock = threading.Lock()  # requests run in threads; load the model once
 
     def _ensure_loaded(self) -> bool:
         """Lazy-load the model. Returns True if ready."""
@@ -53,6 +55,10 @@ class InjectionClassifier:
             return True
         if self._failed:
             return False
+        with self._load_lock:
+            return self._ready or (not self._failed and self._load())
+
+    def _load(self) -> bool:
         try:
             from transformers import AutoTokenizer, AutoModelForSequenceClassification
             import torch

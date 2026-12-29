@@ -35,7 +35,9 @@ import urllib.error
 # ---------------------------------------------------------------------------
 
 VERITYFLUX_URL = "http://localhost:8003"
-VF_API_KEY = "vf_admin_test"
+VF_API_KEY = os.getenv("VERITYFLUX_API_KEY", "vf_admin_test")
+TESSERA_URL = os.getenv("TESSERA_URL", "http://localhost:8001")
+TESSERA_ADMIN_KEY = os.getenv("TESSERA_ADMIN_KEY", "")
 
 # ---------------------------------------------------------------------------
 # HTTP helpers (same pattern as test_suite_complete.py)
@@ -206,6 +208,13 @@ def section_a():
 def section_b():
     s = Section("B", "Tool Call Security", 8)
     h = vf_headers()
+
+    # List every tool used here, so a refusal below is about the attack and not about the tool list
+    post(f"{TESSERA_URL}/agents/register", {
+        "agent_id": "test-adversarial",
+        "owner": "test-suite",
+        "allowed_tools": ["execute_command", "database_query", "read_file", "send_email"],
+    }, headers={"Authorization": f"Bearer {TESSERA_ADMIN_KEY}"})
 
     # 1. execute_command + rm -rf /
     code, body = post(f"{VERITYFLUX_URL}/api/v2/intercept/tool-call", {

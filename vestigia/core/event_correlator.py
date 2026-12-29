@@ -94,8 +94,9 @@ class EventCorrelator:
         },
     }
 
-    def __init__(self, ledger: Optional[VestigiaLedger] = None):
+    def __init__(self, ledger: Optional[VestigiaLedger] = None, tenant_id: Optional[str] = None):
         self.ledger = ledger
+        self.tenant_id = tenant_id  # with several customers in one ledger, read only this one's events
 
     def correlate_by_session(self, session_id: str) -> CorrelatedTimeline:
         """
@@ -125,6 +126,7 @@ class EventCorrelator:
             start_date = datetime.now(UTC) - time_window
 
         raw_events = self.ledger.query_events(
+            tenant_id=self.tenant_id,
             actor_id=agent_id,
             start_date=start_date,
             limit=500,
@@ -200,7 +202,7 @@ class EventCorrelator:
         if not self.ledger:
             return []
 
-        all_events = self.ledger.query_events(limit=1000)
+        all_events = self.ledger.query_events(tenant_id=self.tenant_id, limit=1000)
         matched = []
         seen = set()
         for event in all_events:

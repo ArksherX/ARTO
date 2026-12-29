@@ -1,1 +1,2 @@
-0 * * * * /home/arksher/ml-redteam/vestigia/backup.sh >> /var/log/vestigia_backup.log 2>&1
+# Change /opt/arto to the folder where you cloned ARTO.
+0 * * * * /opt/arto/vestigia/backup.sh >> /var/log/vestigia_backup.log 2>&1

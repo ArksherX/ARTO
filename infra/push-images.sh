@@ -49,9 +49,11 @@ DEOF
         echo 'CMD ["python", "api_server_production.py"]' >> "$DIR/Dockerfile"
         ;;
       arto-vestigia)
+        echo 'ENV ARTO_BIND_HOST=0.0.0.0' >> "$DIR/Dockerfile"
         echo 'CMD ["python", "api_server.py"]' >> "$DIR/Dockerfile"
         ;;
       arto-verityflux)
+        echo 'ENV ARTO_BIND_HOST=0.0.0.0' >> "$DIR/Dockerfile"
         echo 'CMD ["python", "api/v2/main.py"]' >> "$DIR/Dockerfile"
         ;;
     esac

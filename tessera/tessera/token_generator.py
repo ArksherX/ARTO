@@ -98,6 +98,11 @@ class TokenGenerator:
             return True
         return os.getenv("SUITE_STRICT_MODE", "false").strip().lower() in ("1", "true", "yes")
 
+    @classmethod
+    def uses_public_fallback(cls) -> bool:
+        """True if tokens would be signed with the secret published in this repository."""
+        return os.getenv("TESSERA_SECRET_KEY", "") in ("", cls.DEV_FALLBACK_SECRET)
+
     def _load_secret_key(self) -> bytes:
         secret_key = os.getenv('TESSERA_SECRET_KEY')
         strict = os.getenv("TESSERA_STRICT_SECRET_KEY", "false").lower() in ("1", "true", "yes")

@@ -5,8 +5,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
 # Activate venv if present
-if [[ -f "/home/arksher/venv/bin/activate" ]]; then
-  source "/home/arksher/venv/bin/activate"
+if [[ -f "../venv/bin/activate" ]]; then
+  source "../venv/bin/activate"
 elif [[ -f "$ROOT_DIR/venv/bin/activate" ]]; then
   source "$ROOT_DIR/venv/bin/activate"
 fi
