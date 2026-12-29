@@ -1,5 +1,6 @@
 import os
 import jwt
+import pytest
 import uuid
 import time
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -11,8 +12,8 @@ from tessera.token_generator import TokenGenerator
 
 def _dpop_proof(private_key, url: str, method: str = "POST") -> str:
     pub = private_key.public_key().public_numbers()
-    x = pub.x.to_bytes((pub.x.bit_length() + 7) // 8, "big")
-    y = pub.y.to_bytes((pub.y.bit_length() + 7) // 8, "big")
+    x = pub.x.to_bytes(32, "big")
+    y = pub.y.to_bytes(32, "big")
     jwk = {
         "kty": "EC",
         "crv": "P-256",
@@ -24,7 +25,17 @@ def _dpop_proof(private_key, url: str, method: str = "POST") -> str:
     return jwt.encode(payload, private_key, algorithm="ES256", headers=headers)
 
 
-def test_dpop_proof_validation():
+def _key_with_a_leading_zero():
+    """About one key in 126 has a coordinate that starts with a zero byte."""
+    while True:
+        key = ec.generate_private_key(ec.SECP256R1())
+        numbers = key.public_key().public_numbers()
+        if min(numbers.x, numbers.y).bit_length() <= 248:
+            return key
+
+
+@pytest.mark.parametrize("make_key", [lambda: ec.generate_private_key(ec.SECP256R1()), _key_with_a_leading_zero])
+def test_dpop_proof_validation(make_key):
     os.environ["TESSERA_SECRET_KEY"] = "z" * 64
     registry = TesseraRegistry()
     # generate_token() correctly refuses to issue a token for an
@@ -32,7 +43,7 @@ def test_dpop_proof_validation():
     registry.register_agent("mock_test", owner="test_owner", allowed_tools=["read_csv"])
     token_gen = TokenGenerator(registry)
 
-    private_key = ec.generate_private_key(ec.SECP256R1())
+    private_key = make_key()
     public_key = private_key.public_key().public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo

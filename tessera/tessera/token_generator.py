@@ -176,8 +176,9 @@ class TokenGenerator:
                 crv = "P-521"
             else:
                 raise ValueError("Unsupported EC curve for DPoP")
-            x = numbers.x.to_bytes((numbers.x.bit_length() + 7) // 8, "big")
-            y = numbers.y.to_bytes((numbers.y.bit_length() + 7) // 8, "big")
+            size = (numbers.curve.key_size + 7) // 8  # fixed width: a leading zero byte is part of the key (RFC 7518)
+            x = numbers.x.to_bytes(size, "big")
+            y = numbers.y.to_bytes(size, "big")
             return {"kty": "EC", "crv": crv, "x": self._b64url(x), "y": self._b64url(y)}
         raise ValueError("Unsupported public key type for DPoP")
 

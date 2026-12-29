@@ -34,8 +34,8 @@ def _dpop_jwk():
     if not _DPOP_PRIVATE_KEY:
         return None
     pub = _DPOP_PRIVATE_KEY.public_key().public_numbers()
-    x = pub.x.to_bytes((pub.x.bit_length() + 7) // 8, "big")
-    y = pub.y.to_bytes((pub.y.bit_length() + 7) // 8, "big")
+    x = pub.x.to_bytes(32, "big")
+    y = pub.y.to_bytes(32, "big")
     return {
         "kty": "EC",
         "crv": "P-256",

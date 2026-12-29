@@ -70,8 +70,8 @@ if REQUIRE_DPOP:
         raise RuntimeError("DPoP required but crypto deps missing") from exc
     _DPOP_PRIVATE_KEY = ec.generate_private_key(ec.SECP256R1())
     pub = _DPOP_PRIVATE_KEY.public_key().public_numbers()
-    x = pub.x.to_bytes((pub.x.bit_length() + 7) // 8, "big")
-    y = pub.y.to_bytes((pub.y.bit_length() + 7) // 8, "big")
+    x = pub.x.to_bytes(32, "big")
+    y = pub.y.to_bytes(32, "big")
     _DPOP_JWK = {
         "kty": "EC",
         "crv": "P-256",
