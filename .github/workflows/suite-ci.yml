@@ -198,6 +198,7 @@ jobs:
       VERITYFLUX_MCP_TOOL_SECRET: "ci-verityflux-mcp-tool-secret"
       VERITYFLUX_MANIFEST_KEY: "ci-verityflux-manifest-key"
       ARTO_DB_PASSWORD: "ci-only"
+      ARTO_DATA_LAYOUT: "2"
     steps:
       - name: Checkout
         uses: actions/checkout@v4

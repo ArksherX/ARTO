@@ -1423,6 +1423,7 @@ async def verify_integrity(request: Request):
         _last_integrity_check_ts = time.monotonic()
         return IntegrityResponse(is_valid=bool(intact), total_entries=total, issues=issues)
 
+    ledger = getattr(ledger, "_fallback", None) or ledger  # database unreachable at start: the file ledger holds the record
     validator = VestigiaValidator(ledger_path=str(ledger.ledger_path))
     report = validator.validate_full()
 

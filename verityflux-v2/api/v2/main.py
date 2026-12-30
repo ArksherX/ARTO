@@ -2286,6 +2286,11 @@ async def lifespan(app: FastAPI):
     
     logger.info("Starting VerityFlux API...")
 
+    # The loaders below carry on when a store can't be read. Without its database VerityFlux would then forget
+    # which agents are quarantined, so where the database is required, stop here instead.
+    if os.getenv("VERITYFLUX_STORE_STRICT", "false").lower() == "true":
+        _doc_store()
+
     # State what is actually protecting traffic, so it lands in the log/evidence
     # trail. NeMoGuard being off is a deliberate cost/latency choice and is NOT
     # warned about; the primary scorer silently running mock in production is the

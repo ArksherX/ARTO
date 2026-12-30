@@ -313,7 +313,7 @@ def _send_to_vestigia(event: dict) -> None:
     api_key = os.getenv("MLRT_VESTIGIA_API_KEY") or os.getenv("VESTIGIA_API_KEY", "")
 
     payload = {
-        "actor_id": event.get("actor", {}).get("agent_id", "unknown"),
+        "actor_id": event.get("actor", {}).get("agent_id") or "unknown",  # a forged token names no agent; still record it
         "action_type": event.get("event_type", "unknown"),
         "status": event.get("outcome", {}).get("status", "unknown"),
         "evidence": {"contract_event": event},

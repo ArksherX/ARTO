@@ -17,6 +17,7 @@ You need Python 3.11 or newer and a Linux machine that isn't used for anything i
 1. [Install and launch](../README.md#clone-and-install). The first launch creates your keys in `.env`.
 2. Check it: `venv/bin/python scripts/check_setup.py`. It attacks and stops a sample agent, then reads the record. Don't connect an agent of your own until every line says `ok`.
 3. [Connect one agent](connect-your-agent.md). Start with one that only reads.
+4. Make a backup before you rely on it: `./scripts/backup.sh`. [Upgrade and backup](upgrade-and-backup.md) says how to put it back.
 
 ## Try these, in this order
 
@@ -35,7 +36,7 @@ Then try to break it. Things ARTO missed are the most useful result a pilot can 
 
 - **One agent:** in the console, **Vestigia, Stop an agent**. Its tokens stop at their next check and its wrapped tools are refused.
 - **Everything:** `./stop_suite.sh`. Wrapped tools then refuse to run, because without a verdict they don't.
-- **Afterwards:** delete the ARTO folder. Its keys and record are inside it, so export anything you want to keep first. Downloaded detection models stay in `~/.cache/huggingface`.
+- **Afterwards:** delete the ARTO folder. Its keys and record are inside it, so export anything you want to keep first. (With Docker, `docker compose -f docker-compose.suite.yml down -v` first: the data is in a Docker volume.) Downloaded detection models stay in `~/.cache/huggingface`.
 
 ## What it doesn't do yet
 

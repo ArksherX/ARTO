@@ -12,7 +12,7 @@ fi
 mkdir -p "$RESTORE_DIR"
 tar -xzf "$BACKUP_ARCHIVE" -C "$RESTORE_DIR"
 
-echo "Restored to: $RESTORE_DIR"
-echo "Ledger: $RESTORE_DIR/vestigia_ledger.json"
-echo "Postgres dump: $RESTORE_DIR/postgres_dump.sql"
-echo "Next: psql < postgres_dump.sql (if restoring DB)"
+echo "Unpacked to $RESTORE_DIR. Nothing has been put back into Vestigia yet:"
+find "$RESTORE_DIR" \( -name vestigia_ledger.json -o -name vestigia_db.sql \) -print
+echo "Next: stop Vestigia, copy the ledger file into its data folder, or load the .sql file into an empty database."
+echo "For the full ARTO suite, use scripts/restore.sh in the repo root instead: it does all of it."

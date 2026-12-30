@@ -97,6 +97,8 @@ Stop everything:
 ./stop_suite.sh
 ```
 
+After the computer restarts, run `./launch_suite.sh` again; your agents and record are still there. To update ARTO, or to back it up, see [Upgrade and backup](docs/upgrade-and-backup.md).
+
 Clean demo state before recording or evaluation:
 
 ```bash
@@ -165,6 +167,10 @@ export MLRT_INTEGRATION_ENABLED=false
 ## Docker Compose (Local Stack)
 
 Create the keys first: `./scripts/init_env.sh`. Every port is published to this computer only.
+
+This starts the APIs, not the console: for that, use `./launch_suite.sh`. The first start takes a minute or two. The suite comes back by itself after a restart, and keeps its data through `docker compose down`. `down -v` deletes the data.
+
+Coming from an older version? Run [`./scripts/upgrade.sh`](docs/upgrade-and-backup.md) instead of `up`.
 
 APIs only:
 ```bash

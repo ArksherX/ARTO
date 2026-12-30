@@ -74,7 +74,8 @@ class Gatekeeper:
         if self.registry:
             for held_by in [agent_id] + [l.get('agent_id') for l in links]:
                 agent = self.registry.get_agent(held_by) if held_by else None
-                status = str(getattr(agent, "status", "active") or "active").lower() if agent else "active"
+                # No record of the agent means nobody can say it is still allowed: refuse, don't assume.
+                status = str(getattr(agent, "status", "active") or "active").lower() if agent else "not registered"
                 if status != "active":
                     return GatekeeperResult(decision=AccessDecision.DENY_AGENT_STOPPED, agent_id=agent_id,
                                             reason=f"Agent '{held_by}' is {status}")

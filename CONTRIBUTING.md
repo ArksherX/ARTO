@@ -74,8 +74,10 @@ ARTO is **source-available under the Business Source License 1.1** (see `LICENSE
 self-host the code, but you may not offer it to third parties as a competing hosted
 service until the Change Date (2029-10-06), after which it converts to GPLv3.
 
+The SDK in `verityflux-v2/sdk` is the exception: it is Apache License 2.0.
+
 **Inbound = outbound.** By contributing, you agree your contributions are licensed
-under those same BSL 1.1 terms.
+under the licence of the part you change: Apache 2.0 for the SDK, BSL 1.1 for the rest.
 
 **Sign off your commits (DCO).** We use the
 [Developer Certificate of Origin](https://developercertificate.org/). It is one
@@ -87,6 +89,6 @@ git commit -s -m "your message"
 
 That appends a `Signed-off-by: Your Name <you@example.com>` line, certifying that
 you wrote the contribution (or have the right to submit it) and that you are
-submitting it under the licence indicated above — for this project, BSL 1.1.
+submitting it under the licence indicated above.
 
 For commercial or alternative licensing, contact info@artonexa.com.

@@ -40,4 +40,5 @@ paste test output here
 - [ ] Docs updated if behaviour or configuration changed
 - [ ] **Commits are signed off** (`git commit -s`) per the DCO — see `CONTRIBUTING.md`
 - [ ] I understand ARTO is source-available under **BSL 1.1** (not an open-source
-      licence) and that my contribution is licensed under those same terms
+      licence), its SDK under Apache 2.0, and that my contribution is licensed under the
+      terms of the part I changed

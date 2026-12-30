@@ -143,3 +143,7 @@ vestigia/vestigia_anchors/
 !**/tests/fixtures/*.pem
 vestigia/keys/
 trained_adapter_v3/
+
+# Backups and what a restore moved aside: both hold keys
+/backups/
+/before-restore-*/
