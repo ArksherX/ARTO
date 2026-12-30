@@ -13,6 +13,7 @@ def parts(monkeypatch, tmp_path):
     monkeypatch.setenv("TESSERA_SECRET_KEY", "z" * 64)
     monkeypatch.setenv("TESSERA_REQUIRE_DPOP", "false")
     monkeypatch.setenv("TESSERA_INCLUDE_NONCE", "false")
+    monkeypatch.setenv("TESSERA_REQUIRE_MEMORY_BINDING", "false")
     registry = TesseraRegistry()
     monkeypatch.setattr(registry, "_save_registry", lambda *a, **k: None)
     for name in ("susp_parent", "susp_child"):
@@ -40,6 +41,15 @@ def test_suspending_a_parent_stops_what_it_delegated(parts):
     assert gate.stopped(child) is None
     registry.update_agent_status("susp_parent", "suspended", "test")
     assert gate.stopped(child).decision is AccessDecision.DENY_AGENT_STOPPED
+
+
+def test_a_token_for_an_agent_tessera_has_no_record_of_is_refused(parts):
+    """After its data is lost, Tessera can't know an agent was stopped. It must refuse, not assume."""
+    registry, tokens, gate = parts
+    token = tokens.generate_token("susp_parent", "read_csv").token
+    del registry.agents["susp_parent"]
+    result = gate.validate_access(token, "read_csv")
+    assert result.decision is AccessDecision.DENY_AGENT_STOPPED and "not registered" in result.reason
 
 
 def test_a_revoked_token_is_still_reported_as_revoked(parts):

@@ -30,8 +30,10 @@ mkdir -p "$BACKUP_PATH"
 # 1. PostgreSQL dump
 # ------------------------------------------------------------------
 echo "[1/4] Backing up PostgreSQL..."
+DATABASE=missing
 if [ -n "$DC" ] && $DC ps vestigia-db 2>/dev/null | grep -q "running"; then
     $DC exec -T vestigia-db pg_dump -U vestigia vestigia > "$BACKUP_PATH/vestigia_db.sql" 2>/dev/null
+    DATABASE=copied
     echo "  Database dump: $(du -h "$BACKUP_PATH/vestigia_db.sql" | cut -f1)"
 else
     echo "  Skipped (PostgreSQL container not running)"
@@ -77,7 +79,13 @@ fi
 # ------------------------------------------------------------------
 echo ""
 echo "============================================================"
-echo "  Backup complete: ${BACKUP_PATH}.tar.gz"
+if [ "$DATABASE" = copied ]; then
+    echo "  Backup complete: ${BACKUP_PATH}.tar.gz"
+else
+    echo "  Files only: ${BACKUP_PATH}.tar.gz"
+    echo "  The database was NOT backed up. If this Vestigia uses PostgreSQL, start it and run this again."
+    echo "  For the full ARTO suite, use scripts/backup.sh in the repo root instead."
+fi
 echo "  Size: $SIZE"
 echo "  Retained backups: $(ls -1 "$BACKUP_DIR"/vestigia_backup_*.tar.gz 2>/dev/null | wc -l)"
 echo "============================================================"

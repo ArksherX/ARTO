@@ -15,3 +15,10 @@ def test_audit_log_chain():
     audit.log_event("event1", "agent1", "success", {"a": 1})
     audit.log_event("event2", "agent1", "success", {"a": 2})
     assert audit.verify_chain() is True
+
+
+def test_a_refused_token_that_names_no_agent_is_still_recorded(tmp_path):
+    from tessera.audit_logger import AuditChainLogger
+    path = tmp_path / "chain.jsonl"
+    AuditChainLogger(log_path=str(path)).log_event("token_validated", None, "deny", {"reason": "forged"})
+    assert '"agent_id": "unknown"' in path.read_text()

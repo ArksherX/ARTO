@@ -1,10 +1,16 @@
 services:
   postgres:
+    restart: unless-stopped
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: arto
       POSTGRES_PASSWORD: "${ARTO_DB_PASSWORD:?run ./scripts/init_env.sh first}"
       POSTGRES_DB: arto
+      # Set by init_env.sh, or by upgrade.sh once older data has been moved. Without it an older installation
+      # would start here with an empty database.
+      ARTO_DATA_LAYOUT: "${ARTO_DATA_LAYOUT:?run ./scripts/upgrade.sh (or ./scripts/init_env.sh on a new installation)}"
+    volumes:
+      - arto-db:/var/lib/postgresql/data  # agents, stops and the record live here
     ports:
       - "127.0.0.1:15432:5432"
     healthcheck:
@@ -13,6 +19,7 @@ services:
       retries: 10
 
   redis:
+    restart: unless-stopped
     image: redis:7-alpine
     ports:
       - "127.0.0.1:16379:6379"
@@ -24,11 +31,13 @@ services:
         condition: service_healthy
     volumes:
       - ./vestigia/sql:/sql:ro
-    entrypoint: ["sh", "-c", "psql $$PGDSN -f /sql/schema.sql && psql $$PGDSN -f /sql/phase8-session-id.sql || true"]
+    # Safe to run on every start. If a step fails, Vestigia doesn't start: a half-made record is worse than none.
+    entrypoint: ["sh", "-ec", "for f in /sql/schema.sql /sql/phase*.sql; do echo \"$$f\"; psql -q -v ON_ERROR_STOP=1 $$PGDSN -f \"$$f\"; done"]
     environment:
       PGDSN: "postgresql://arto:${ARTO_DB_PASSWORD}@postgres:5432/arto"
 
   vestigia-api:
+    restart: unless-stopped
     env_file:
       - path: .env
         required: false
@@ -40,9 +49,10 @@ services:
     environment:
       PYTHONPATH: "/app"
       VESTIGIA_PORT: "8002"
-      VESTIGIA_SECRET_SALT: "${VESTIGIA_SECRET_SALT:?run ./scripts/init_env.sh first}"
+      VESTIGIA_SECRET_SALT: "${VESTIGIA_SECRET_SALT?run ./scripts/init_env.sh first}"
       ARTO_BIND_HOST: "0.0.0.0"  # inside the container; the port is published to this computer only
       VESTIGIA_API_KEY: "${VESTIGIA_API_KEY:?run ./scripts/init_env.sh first}"
+      VESTIGIA_LEDGER_STRICT: "true"  # no database: stop, don't start an empty record
       VESTIGIA_DB_DSN: "postgresql://arto:${ARTO_DB_PASSWORD}@postgres:5432/arto"
     ports:
       - "127.0.0.1:8002:8002"
@@ -51,8 +61,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+      init-db:
+        condition: service_completed_successfully
 
   tessera-api:
+    restart: unless-stopped
     env_file:
       - path: .env
         required: false
@@ -68,6 +81,7 @@ services:
       TESSERA_SECRET_KEY: "${TESSERA_SECRET_KEY:?run ./scripts/init_env.sh first}"
       TESSERA_ADMIN_KEY: "${TESSERA_ADMIN_KEY:?run ./scripts/init_env.sh first}"
       ARTO_BIND_HOST: "0.0.0.0"  # inside the container; the port is published to this computer only
+      TESSERA_REGISTRY_STRICT: "true"  # no database: stop, don't start with no agents
       TESSERA_DB_DSN: "postgresql://arto:${ARTO_DB_PASSWORD}@postgres:5432/arto"
       MLRT_INTEGRATION_ENABLED: "true"
       MLRT_VESTIGIA_INGEST_URL: "http://vestigia-api:8002/events"
@@ -83,6 +97,7 @@ services:
         condition: service_started
 
   verityflux-api:
+    restart: unless-stopped
     env_file:
       - path: .env
         required: false
@@ -102,6 +117,7 @@ services:
       ARTO_BIND_HOST: "0.0.0.0"  # inside the container; the port is published to this computer only
       # Admin API key. Interpolated from the shell or the project .env; CI sets a placeholder.
       VERITYFLUX_API_KEY: "${VERITYFLUX_API_KEY:?run ./scripts/init_env.sh first}"
+      VERITYFLUX_STORE_STRICT: "true"  # no database: stop, don't start with no agents
       VERITYFLUX_DB_DSN: "postgresql://arto:${ARTO_DB_PASSWORD}@postgres:5432/arto"
       MLRT_INTEGRATION_ENABLED: "true"
       MLRT_VESTIGIA_INGEST_URL: "http://vestigia-api:8002/events"
@@ -115,6 +131,7 @@ services:
         condition: service_started
 
   tessera-ui:
+    restart: unless-stopped
     env_file:
       - path: .env
         required: false
@@ -133,6 +150,7 @@ services:
       - tessera-api
 
   vestigia-ui:
+    restart: unless-stopped
     env_file:
       - path: .env
         required: false
@@ -151,6 +169,7 @@ services:
       - vestigia-api
 
   verityflux-ui:
+    restart: unless-stopped
     env_file:
       - path: .env
         required: false
@@ -194,3 +213,6 @@ services:
     volumes:
       - ./ops/vector.toml:/etc/vector/vector.toml:ro
     command: ["--config", "/etc/vector/vector.toml"]
+
+volumes:
+  arto-db:

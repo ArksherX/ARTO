@@ -73,6 +73,21 @@ def outside_address():
     return None if address.startswith("127.") else address
 
 
+def record_only(tessera, vestigia):
+    """After an upgrade or a restore: is what was here still here? Changes nothing."""
+    print("\nWhat this installation holds")
+    status, agents = call("GET", f"{tessera}/agents/list", headers={"Authorization": f"Bearer {os.getenv('TESSERA_ADMIN_KEY', '')}"})
+    agents = agents.get("agents", []) if isinstance(agents, dict) else agents
+    if check("the agents can be listed", status == 200 and isinstance(agents, list), f"it answered {status}"):
+        stopped = sum(a.get("status") != "active" for a in agents)
+        print(f"        {len(agents)} agents, {stopped} of them stopped")
+    status, body = call("GET", f"{vestigia}/integrity", headers={"Authorization": f"Bearer {os.getenv('VESTIGIA_API_KEY', '')}"})
+    if check("the record's chain is intact", status == 200 and body.get("is_valid") is True, str(body)[:300]):
+        print(f"        {body.get('total_entries')} entries")
+    print(f"\n{len(failed)} problem(s): " + "; ".join(failed) if failed else "\nAll there.")
+    return 1 if failed else 0
+
+
 def main():
     env_file = load_env()
     tessera = os.getenv("TESSERA_API_BASE", f"http://localhost:{os.getenv('TESSERA_PORT', '8001')}")
@@ -88,10 +103,16 @@ def main():
         print("\nStart the suite first: ./launch_suite.sh")
         return 1
 
+    if "--record" in sys.argv:
+        return record_only(tessera, vestigia)
+
     print("\nLocked")
     if env_file.exists():
         check(".env can be read by you alone", not stat.S_IMODE(env_file.stat().st_mode) & 0o077, "run: chmod 600 .env")
     missing = [k for k in KEYS if not os.getenv(k)]
+    if "VESTIGIA_SECRET_SALT" in missing and env_file.exists() and "VESTIGIA_SECRET_SALT=" in env_file.read_text().splitlines():
+        missing.remove("VESTIGIA_SECRET_SALT")  # init_env.sh leaves it empty for a record that was started without a key
+        print("  note  the record was started without a key: see docs/upgrade-and-backup.md")
     check("every key is set", not missing, "missing " + ", ".join(missing))
     check("no demo keys", not [k for k in KEYS if os.getenv(k) in DEMO_KEYS], "run scripts/init_env.sh after removing the demo values")
     closed = {

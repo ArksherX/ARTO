@@ -92,6 +92,7 @@ class AuditChainLogger:
         source_ip: Optional[str] = None
     ) -> Dict[str, Any]:
         """Append an audit event with hash chaining."""
+        agent_id = agent_id or "unknown"  # a forged or expired token names no agent, and the refusal must still be recorded
         if self._store:
             entry = self._store.append(
                 event_type=event_type, agent_id=agent_id, status=status,

@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import type { ProxyOptions } from "vite";
 
@@ -26,9 +26,11 @@ function service(target: string, prefix: string, auth?: Auth): ProxyOptions {
   };
 }
 
-const vfKey = process.env.VERITYFLUX_API_KEY;
-const vesKey = process.env.VESTIGIA_API_KEY;
-const tesKey = process.env.TESSERA_ADMIN_KEY || process.env.TESSERA_API_KEY;
+// With sign-in on, the proxy adds no keys: each service then sees only what the signed-in user sends.
+const signIn = (process.env.VITE_REQUIRE_LOGIN ?? loadEnv("development", process.cwd(), "VITE_").VITE_REQUIRE_LOGIN) === "true";
+const vfKey = signIn ? undefined : process.env.VERITYFLUX_API_KEY;
+const vesKey = signIn ? undefined : process.env.VESTIGIA_API_KEY;
+const tesKey = signIn ? undefined : process.env.TESSERA_ADMIN_KEY || process.env.TESSERA_API_KEY;
 
 export default defineConfig({
   plugins: [react()],

@@ -21,10 +21,11 @@ def find_latest_backup() -> Path:
 def verify_archive(path: Path) -> bool:
     with tarfile.open(path, "r:gz") as tar:
         names = tar.getnames()
-        required = ["vestigia_ledger.json", "postgres_dump.sql"]
-        missing = [r for r in required if not any(r in name for name in names)]
-        if missing:
-            raise RuntimeError(f"Missing required artifacts: {missing}")
+        # backup.sh writes the database, the ledger file, or both, depending on where this Vestigia keeps its record.
+        found = [r for r in ("vestigia_db.sql", "vestigia_ledger.json") if any(n.endswith("/" + r) and tar.getmember(n).size for n in names)]
+        if not found:
+            raise RuntimeError("No record in this backup: neither vestigia_db.sql nor vestigia_ledger.json")
+        print("Holds:", ", ".join(found))
     return True
 
 
