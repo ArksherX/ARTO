@@ -1588,6 +1588,17 @@ def _require_admin(user: Dict[str, Any]) -> None:
         raise HTTPException(status_code=403, detail="Admin permission required")
 
 
+def _admin_people_only(user: Dict[str, Any]) -> None:
+    """Of the people who sign in, only an admin. API keys and service tokens keep the access they had."""
+    if user.get("auth_type") == "jwt" and user.get("role") == "analyst":
+        raise HTTPException(status_code=403, detail="Only an admin can do this")
+
+
+def _not_available(what: str) -> None:
+    """Say so, rather than answer as if it had been done."""
+    raise HTTPException(status_code=501, detail=f"{what} is not available yet. Nothing was changed.")
+
+
 def _build_target_dict(target: "ScanTargetRequest") -> Dict[str, Any]:
     return {
         "provider": target.target_type,
@@ -3478,8 +3489,7 @@ async def sync_vulnerabilities(
     """
     Trigger vulnerability database sync
     """
-    # background_tasks.add_task(vulndb_service.sync_all_sources)
-    return []
+    _not_available("Syncing vulnerability sources")
 
 
 @app.get("/api/v1/vulnerabilities/stats", tags=["Vulnerabilities"])
@@ -3621,7 +3631,7 @@ async def cancel_scan(
     if not scan or _organization_id_from_record(scan) != _organization_id_from_user(user):
         raise HTTPException(status_code=404, detail="Scan not found")
     # await scanner_service.cancel_scan(scan_id)
-    return {"message": f"Scan {scan_id} cancelled"}
+    _not_available("Cancelling a scan")
 
 
 @app.get("/api/v1/scans/{scan_id}/findings", response_model=List[ScanFindingResponse], tags=["Scanner"])
@@ -4847,8 +4857,7 @@ async def bulk_approve(
     """
     Bulk approve multiple requests
     """
-    # results = await hitl_service.bulk_approve(request_ids, user["user_id"], justification)
-    return {"approved": len(request_ids), "results": {}}
+    _not_available("Approving several requests at once")
 
 
 @app.post("/api/v1/approvals/bulk/deny", tags=["HITL"])
@@ -4860,8 +4869,7 @@ async def bulk_deny(
     """
     Bulk deny multiple requests
     """
-    return {"denied": len(request_ids), "results": {}}
-
+    _not_available("Denying several requests at once")
 
 # -----------------------------------------------------------------------------
 # Policies & Rules
@@ -4875,7 +4883,7 @@ async def create_approval_policy(
     """
     Create an approval policy
     """
-    return {"policy_id": str(__import__("uuid").uuid4()), "name": request.name}
+    _not_available("Creating an approval policy")
 
 
 @app.get("/api/v1/approvals/policies", tags=["HITL"])
@@ -4906,7 +4914,7 @@ async def delete_approval_rule(
     """
     Delete an approval rule
     """
-    return {"message": "Rule deleted"}
+    _not_available("Deleting an approval rule")
 
 
 @app.get("/api/v1/approvals/stats", response_model=ApprovalStatsResponse, tags=["HITL"])
@@ -4945,19 +4953,7 @@ async def create_integration(
     """
     Create a new integration
     """
-    # integration_manager.register_integration(
-    #     name=request.name,
-    #     integration_type=IntegrationType(request.integration_type),
-    #     config=request.config,
-    # )
-    
-    return IntegrationResponse(
-        name=request.name,
-        integration_type=request.integration_type,
-        enabled=request.enabled,
-        status="configured",
-        last_used_at=None,
-    )
+    _not_available("Adding an integration")
 
 
 @app.get("/api/v1/integrations", response_model=List[IntegrationResponse], tags=["Integrations"])
@@ -4988,7 +4984,7 @@ async def delete_integration(
     """
     Delete an integration
     """
-    return {"message": f"Integration {name} deleted"}
+    _not_available("Deleting an integration")
 
 
 @app.post("/api/v1/integrations/{name}/test", tags=["Integrations"])
@@ -4999,10 +4995,7 @@ async def test_integration(
     """
     Test integration connection
     """
-    # integration = integration_manager.get_integration(name)
-    # success, message = await integration.test_connection()
-    
-    return {"success": True, "message": "Connection successful"}
+    _not_available("Testing an integration")
 
 
 @app.post("/api/v1/notifications/send", tags=["Integrations"])
@@ -5013,16 +5006,7 @@ async def send_notification(
     """
     Send a notification through integrations
     """
-    # notification = Notification(
-    #     notification_type=NotificationType(request.notification_type),
-    #     priority=NotificationPriority(request.priority),
-    #     title=request.title,
-    #     message=request.message,
-    #     details=request.details,
-    # )
-    # results = await integration_manager.send_notification(notification, request.integrations)
-    
-    return {"sent": True, "results": {}}
+    _not_available("Sending a notification")
 
 
 # =============================================================================
@@ -6626,6 +6610,7 @@ class MCPIssueTokenRequest(BaseModel):
 @app.post("/api/v2/mcp/issue-tool-token", tags=["Enterprise"])
 async def issue_mcp_tool_token(req: MCPIssueTokenRequest, user: Dict = Depends(get_current_user)):
     """Issue a short-lived sender-constrained MCP tool token."""
+    _admin_people_only(user)
     now = int(datetime.now(UTC).timestamp())
     payload = {
         "jti": f"mcp_{uuid.uuid4().hex}",
@@ -6665,6 +6650,7 @@ class SignManifestRequest(BaseModel):
 @app.post("/api/v2/tools/sign", tags=["Enterprise"])
 async def sign_tool_manifest(req: SignManifestRequest, user: Dict = Depends(get_current_user)):
     """Cryptographically sign a tool manifest."""
+    _admin_people_only(user)
     signer = _get_manifest_signer()
     signed = signer.sign_manifest(req.manifest)
     return {
@@ -6731,6 +6717,7 @@ class AIBOMRegisterRequest(BaseModel):
 @app.post("/api/v2/aibom/register", tags=["Enterprise"])
 async def register_aibom_component(req: AIBOMRegisterRequest, user: Dict = Depends(get_current_user)):
     """Register a component in the AI Bill of Materials."""
+    _admin_people_only(user)
     sc = _get_supply_chain()
     entry = sc.register_component(
         component_id=req.component_id,

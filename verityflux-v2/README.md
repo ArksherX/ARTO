@@ -314,6 +314,8 @@ HUGGINGFACE_API_KEY=hf_...
 
 ### Integration Environment Variables
 
+Adding, testing or deleting an integration through the API isn't available yet: those routes answer 501 and change nothing.
+
 ```bash
 # Slack
 SLACK_BOT_TOKEN=xoxb-...
