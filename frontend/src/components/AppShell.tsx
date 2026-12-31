@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { getTheme, applyTheme, type Theme } from "../lib/theme";
-import { isAuthed, clearToken, requireLogin } from "../lib/auth";
+import { clearSession } from "../lib/auth";
 import { topNav as TABS } from "../lib/nav";
 
 export default function AppShell({ children }: { children: ReactNode }) {
@@ -13,10 +13,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
     applyTheme(next);
   };
   const logout = () => {
-    clearToken();
+    clearSession();
     nav("/login", { replace: true });
   };
-  const showLogout = requireLogin || isAuthed();
 
   return (
     <div className="min-h-full">
@@ -48,11 +47,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
           >
             {theme === "dark" ? "☾" : "☀"}
           </button>
-          {showLogout ? (
-            <button onClick={logout} className="rounded-[9px] border border-bd bg-surface2 px-3 py-1.5 text-[12.5px] text-muted hover:border-acc hover:text-acc-300">
-              Sign out
-            </button>
-          ) : null}
+          <button onClick={logout} className="rounded-[9px] border border-bd bg-surface2 px-3 py-1.5 text-[12.5px] text-muted hover:border-acc hover:text-acc-300">
+            Sign out
+          </button>
         </div>
       </header>
       <main className="mx-auto max-w-[1240px] px-5 pb-20 pt-6">{children}</main>

@@ -1,0 +1,9 @@
+# Built from the repo root: send only what the console needs, and never a key or a local setting.
+**
+!frontend
+!docs/openapi
+frontend/node_modules
+frontend/dist
+frontend/.vite
+frontend/.env*
+frontend/*.local

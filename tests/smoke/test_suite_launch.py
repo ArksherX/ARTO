@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
+import sys
 import urllib.request
 
 import pytest
@@ -30,5 +32,8 @@ def test_suite_console_is_served_and_reaches_the_apis(suite):
         assert b'<div id="root">' in page.read()
     for tool in ('tessera', 'vestigia', 'verityflux'):
         assert suite.get_json(f'{base}/api/{tool}/health').status == 200
-    # The console adds credentials, so a request from another website is refused.
+    # Another website open in the same browser gets nothing.
     assert suite.get_json(f'{base}/api/vestigia/events', headers={'Sec-Fetch-Site': 'cross-site'}).status == 404
+    # Nothing without a sign-in, one sign-in for all three, and only an admin changes things.
+    done = subprocess.run([sys.executable, 'tests/console_sign_in_check.py', base], cwd=suite.root, env=suite.env, text=True, capture_output=True, timeout=300)
+    assert done.returncode == 0, done.stdout + done.stderr

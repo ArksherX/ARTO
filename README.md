@@ -82,14 +82,15 @@ It registers a sample agent, attacks it, stops it and reads the record back. Not
 
 Trying ARTO with your own agent? Read the one-page [pilot guide](docs/pilot-guide.md) first.
 
-This starts the three APIs, the console, and the older per-tool dashboards.
+This starts the three APIs (8001 Tessera, 8002 Vestigia, 8003 VerityFlux) and the console. All of it listens on this computer only.
 
-Open the console at **http://127.0.0.1:5173**. It needs Node 20 or newer and is installed on the first run; without Node, everything else still starts. The local console signs in with the keys from your environment, so it only listens on this computer. Set `SUITE_CONSOLE=false` to leave it out.
+Add yourself, then sign in to the console at **http://127.0.0.1:5173**:
 
-Other local ports:
-- Tessera UI: **8501** | API: **8001**
-- Vestigia UI: **8502** | API: **8002**
-- VerityFlux UI: **8503** | API: **8003**
+```bash
+./scripts/users.sh add --role admin --email you@example.com
+```
+
+The console needs Node 20 or newer and is installed on the first run; without Node, everything else still starts. Set `SUITE_CONSOLE=false` to leave it out. The older per-tool dashboards have no sign-in and only start with `SUITE_OLD_DASHBOARDS=true`; see [Who can sign in](docs/upgrade-and-backup.md#who-can-sign-in).
 
 Stop everything:
 
@@ -168,16 +169,16 @@ export MLRT_INTEGRATION_ENABLED=false
 
 Create the keys first: `./scripts/init_env.sh`. Every port is published to this computer only.
 
-This starts the APIs, not the console: for that, use `./launch_suite.sh`. The first start takes a minute or two. The suite comes back by itself after a restart, and keeps its data through `docker compose down`. `down -v` deletes the data.
+This starts the APIs and the console, at **http://127.0.0.1:5173**. The first start takes a few minutes. Then add yourself with `./scripts/users.sh add --role admin --email you@example.com` and sign in. The suite comes back by itself after a restart, and keeps its data through `docker compose down`. `down -v` deletes the data.
 
 Coming from an older version? Run [`./scripts/upgrade.sh`](docs/upgrade-and-backup.md) instead of `up`.
 
-APIs only:
+APIs + console:
 ```bash
 docker compose -f docker-compose.suite.yml up -d
 ```
 
-APIs + UIs:
+With the older dashboards too (they have no sign-in):
 ```bash
 docker compose -f docker-compose.suite.yml --profile ui up -d
 ```
@@ -202,9 +203,10 @@ docker compose -f docker-compose.suite.yml --profile ui up verityflux-api verity
 The UI services mount `./shared:/shared:ro` and set `PYTHONPATH=/` so the shared open-source theme is available inside containers.
 
 Local Docker host ports (current mapping):
-- Tessera UI: **8501** | API: **8001**
-- Vestigia UI: **8502** | API: **8002**
-- VerityFlux UI: **8503** | API: **8003**
+- Console: **5173**
+- Tessera API: **8001** | older dashboard: **8501**
+- Vestigia API: **8002** | older dashboard: **8502**
+- VerityFlux API: **8003** | older dashboard: **8503**
 - Redis: **16379** → container **6379**
 
 ---

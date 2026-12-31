@@ -36,6 +36,7 @@ export MLRT_VESTIGIA_INGEST_URL="${MLRT_VESTIGIA_INGEST_URL:-http://localhost:${
 export MLRT_VESTIGIA_API_KEY="${MLRT_VESTIGIA_API_KEY:-${VESTIGIA_API_KEY:-}}"
 export VERITYFLUX_POLICY_PATH="${VERITYFLUX_POLICY_PATH:-${ROOT_DIR}/verityflux-v2/config/policy.json}"
 export CONSOLE_PORT="${CONSOLE_PORT:-5173}"
+SUITE_OLD_DASHBOARDS="${SUITE_OLD_DASHBOARDS:-false}"
 export VERITYFLUX_API_BASE="${VERITYFLUX_API_BASE:-http://localhost:${VERITYFLUX_PORT}}"
 
 if [[ "${STRICT_MODE,,}" == "true" || "${STRICT_MODE}" == "1" || "${STRICT_MODE,,}" == "yes" ]]; then
@@ -129,7 +130,7 @@ VERITYFLUX_STREAMLIT="$(resolve_bin "${VERITYFLUX_DIR}" streamlit)"
 require_bin "Tessera Python" "${TESSERA_PYTHON}"
 require_bin "Vestigia Python" "${VESTIGIA_PYTHON}"
 require_bin "VerityFlux Python" "${VERITYFLUX_PYTHON}"
-require_bin "Streamlit" "${TESSERA_STREAMLIT:-${VESTIGIA_STREAMLIT:-${VERITYFLUX_STREAMLIT:-}}}"
+[[ "${SUITE_OLD_DASHBOARDS}" != true ]] || require_bin "Streamlit" "${TESSERA_STREAMLIT:-${VESTIGIA_STREAMLIT:-${VERITYFLUX_STREAMLIT:-}}}"
 
 echo "Starting Tessera API..."
 start_detached "Tessera API" "${TESSERA_DIR}" "${ROOT_DIR}/logs_tessera_api.log" "${RUN_DIR}/tessera_api.pid" "${TESSERA_PYTHON}" api_server.py
@@ -138,12 +139,15 @@ start_detached "Vestigia API" "${VESTIGIA_DIR}" "${ROOT_DIR}/logs_vestigia.log" 
 echo "Starting VerityFlux API..."
 start_detached "VerityFlux API" "${VERITYFLUX_DIR}" "${ROOT_DIR}/logs_verityflux.log" "${RUN_DIR}/verityflux_api.pid" env "PYTHONPATH=${ROOT_DIR}/verityflux-v2" "${VERITYFLUX_PYTHON}" api/v2/main.py
 
-echo "Starting Tessera UI..."
-start_detached "Tessera UI" "${TESSERA_DIR}" "${ROOT_DIR}/logs_tessera_ui.log" "${RUN_DIR}/tessera_ui.pid" "${TESSERA_PYTHON}" -m streamlit run web_ui/tessera_dashboard.py --server.headless true --server.address "${ARTO_BIND_HOST}" --server.port 8501
-echo "Starting Vestigia UI..."
-start_detached "Vestigia UI" "${VESTIGIA_DIR}" "${ROOT_DIR}/logs_vestigia_ui.log" "${RUN_DIR}/vestigia_ui.pid" "${VESTIGIA_PYTHON}" -m streamlit run dashboard.py --server.headless true --server.address "${ARTO_BIND_HOST}" --server.port 8502
-echo "Starting VerityFlux UI..."
-start_detached "VerityFlux UI" "${VERITYFLUX_DIR}" "${ROOT_DIR}/logs_verityflux_ui.log" "${RUN_DIR}/verityflux_ui.pid" "${VERITYFLUX_PYTHON}" -m streamlit run ui/streamlit/app.py --server.headless true --server.address "${ARTO_BIND_HOST}" --server.port 8503
+# The older dashboards have no sign-in: whoever opens one acts with the suite's own keys. Only on request.
+if [[ "${SUITE_OLD_DASHBOARDS}" == true ]]; then
+    echo "Starting Tessera UI..."
+    start_detached "Tessera UI" "${TESSERA_DIR}" "${ROOT_DIR}/logs_tessera_ui.log" "${RUN_DIR}/tessera_ui.pid" "${TESSERA_PYTHON}" -m streamlit run web_ui/tessera_dashboard.py --server.headless true --server.address "${ARTO_BIND_HOST}" --server.port 8501
+    echo "Starting Vestigia UI..."
+    start_detached "Vestigia UI" "${VESTIGIA_DIR}" "${ROOT_DIR}/logs_vestigia_ui.log" "${RUN_DIR}/vestigia_ui.pid" "${VESTIGIA_PYTHON}" -m streamlit run dashboard.py --server.headless true --server.address "${ARTO_BIND_HOST}" --server.port 8502
+    echo "Starting VerityFlux UI..."
+    start_detached "VerityFlux UI" "${VERITYFLUX_DIR}" "${ROOT_DIR}/logs_verityflux_ui.log" "${RUN_DIR}/verityflux_ui.pid" "${VERITYFLUX_PYTHON}" -m streamlit run ui/streamlit/app.py --server.headless true --server.address "${ARTO_BIND_HOST}" --server.port 8503
+fi
 
 # The console needs Node 20 or newer. Without it the rest of the suite still starts.
 CONSOLE_DIR="${ROOT_DIR}/frontend"
@@ -154,7 +158,8 @@ elif ! command -v node >/dev/null 2>&1 || [[ "$(node -p 'process.versions.node.s
     CONSOLE_NOTE="not started: install Node 20 or newer, then run this again"
 elif [[ ! -f "${CONSOLE_DIR}/node_modules/vite/bin/vite.js" ]]; then
     echo "Installing the console (first run only)..."
-    if command -v pnpm >/dev/null 2>&1; then PNPM=(pnpm); else PNPM=(npx --yes pnpm@9); fi
+    # pnpm 11 stops this install, so use your own only when it is 9 or 10.
+    case "$(cd / && pnpm --version 2>/dev/null)" in 9.*|10.*) PNPM=(pnpm) ;; *) PNPM=(npx --yes pnpm@10.33.0) ;; esac
     (cd "${CONSOLE_DIR}" && "${PNPM[@]}" install --frozen-lockfile) > "${ROOT_DIR}/logs_console.log" 2>&1 \
         || CONSOLE_NOTE="not started: installing it failed, see logs_console.log"
 fi
@@ -167,9 +172,11 @@ echo "Waiting for services..."
 wait_for_port "${TESSERA_PORT}" "Tessera API listening on ${TESSERA_PORT}" || exit 1
 wait_for_port "${VESTIGIA_PORT}" "Vestigia API listening on ${VESTIGIA_PORT}" || exit 1
 wait_for_port "${VERITYFLUX_PORT}" "VerityFlux API listening on ${VERITYFLUX_PORT}" || exit 1
-wait_for_port 8501 "Tessera UI listening on 8501" || exit 1
-wait_for_port 8502 "Vestigia UI listening on 8502" || exit 1
-wait_for_port 8503 "VerityFlux UI listening on 8503" || exit 1
+if [[ "${SUITE_OLD_DASHBOARDS}" == true ]]; then
+    wait_for_port 8501 "Tessera UI listening on 8501" || exit 1
+    wait_for_port 8502 "Vestigia UI listening on 8502" || exit 1
+    wait_for_port 8503 "VerityFlux UI listening on 8503" || exit 1
+fi
 
 if [[ -z "${CONSOLE_NOTE}" ]]; then
     wait_for_port "${CONSOLE_PORT}" "Console listening on ${CONSOLE_PORT}" || CONSOLE_NOTE="did not start, see logs_console.log"
@@ -181,12 +188,13 @@ if [[ -z "${CONSOLE_NOTE}" ]]; then
 else
     echo "⚠️  Console:       ${CONSOLE_NOTE}"
 fi
-echo "✅ Tessera UI:    http://localhost:8501"
-echo "✅ Vestigia UI:   http://localhost:8502"
-echo "✅ VerityFlux UI: http://localhost:8503"
+if [[ "${SUITE_OLD_DASHBOARDS}" == true ]]; then
+    echo "⚠️  Older dashboards, without sign-in: http://localhost:8501, :8502 and :8503"
+fi
 echo "✅ Tessera API:   http://localhost:${TESSERA_PORT}"
 echo "✅ Vestigia API:  http://localhost:${VESTIGIA_PORT}"
 echo "✅ VerityFlux API:http://localhost:${VERITYFLUX_PORT}"
 echo "✅ Integration:   ${MLRT_INTEGRATION_ENABLED} -> ${MLRT_VESTIGIA_INGEST_URL}"
 echo "✅ Shared Audit:  ${SUITE_AUDIT_LOG}"
 echo "------------------------------------------------"
+"${ROOT_DIR}/scripts/users.sh" hint

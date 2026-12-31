@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { verityflux } from "../lib/api";
-import { setToken, oidc } from "../lib/auth";
+import { setSession, oidc } from "../lib/auth";
 
 export default function Callback() {
   const nav = useNavigate();
@@ -20,13 +20,15 @@ export default function Callback() {
     let expected = "";
     try {
       expected = sessionStorage.getItem("arto-oidc-state") ?? "";
+      sessionStorage.removeItem("arto-oidc-state"); // good for one sign-in
     } catch {
       /* ignore */
     }
 
     if (providerErr) { setErr(String(providerErr)); return; }
     if (!code) { setErr("Missing authorization code."); return; }
-    if (expected && state && expected !== state) { setErr("State mismatch — please try signing in again."); return; }
+    // Only finish a sign-in that this browser started.
+    if (!expected || expected !== state) { setErr("This sign-in was not started here. Please try again."); return; }
 
     (async () => {
       try {
@@ -34,9 +36,7 @@ export default function Callback() {
           body: { code, redirect_uri: oidc.redirectUri },
         });
         if (r.error) throw new Error("Exchange failed");
-        const token = r.data?.access_token;
-        if (!token) throw new Error("No token returned");
-        setToken(String(token));
+        if (!setSession(r.data)) throw new Error("Sign-in failed");
         nav("/overview", { replace: true });
       } catch (e: any) {
         setErr(e?.message || "Sign-in failed");

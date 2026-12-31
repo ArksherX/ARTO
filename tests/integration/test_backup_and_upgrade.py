@@ -150,15 +150,29 @@ def test_the_docker_suite_keeps_its_data_and_says_when_it_cannot():
 
 
 @pytest.mark.skipif(not (ROOT / "frontend/node_modules/vite").exists(), reason="the console isn't installed")
-@pytest.mark.parametrize("sign_in", ["true", "false"])
-def test_the_console_adds_no_keys_when_sign_in_is_on(sign_in):
+def test_the_console_adds_no_keys_of_its_own():
     script = """
     const { loadConfigFromFile } = await import(process.cwd() + '/node_modules/vite/dist/node/index.js');
     const { config } = await loadConfigFromFile({ command: 'serve', mode: 'development' }, 'vite.config.ts');
     const sent = [];
     for (const route of Object.values(config.server.proxy))
-      route.configure({ on: (_, add) => add({ setHeader: (name) => sent.push(name) }) });
+      route.configure?.({ on: (_, add) => add({ setHeader: (name) => sent.push(name) }) });
     console.log(sent.length);"""
-    env = {**os.environ, "VITE_REQUIRE_LOGIN": sign_in, "TESSERA_ADMIN_KEY": "a", "VESTIGIA_API_KEY": "b", "VERITYFLUX_API_KEY": "c"}
+    env = {**os.environ, "TESSERA_ADMIN_KEY": "a", "VESTIGIA_API_KEY": "b", "VERITYFLUX_API_KEY": "c"}
     done = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT / "frontend", env=env, capture_output=True, text=True, timeout=60)
-    assert done.stdout.strip().endswith("0" if sign_in == "true" else "3"), done.stdout + done.stderr
+    assert done.stdout.strip() == "0", done.stdout + done.stderr
+
+
+def test_sign_in_cannot_be_left_out():
+    yaml = pytest.importorskip("yaml")
+    parts = yaml.safe_load((ROOT / "docker-compose.suite.yml").read_text())["services"]
+    for name in ("tessera-api", "vestigia-api", "verityflux-api"):
+        assert parts[name]["environment"]["VERITYFLUX_JWT_SECRET"].startswith("${VERITYFLUX_JWT_SECRET:?")
+    console = parts["console"]
+    assert console["ports"] == ["127.0.0.1:${CONSOLE_PORT:-5173}:80"]
+    # The console holds no keys, and neither its image nor the build is sent any.
+    assert "env_file" not in console and all(name.endswith("_UPSTREAM") for name in console["environment"])
+    assert "frontend/.env*" in (ROOT / "frontend/Dockerfile.dockerignore").read_text().split()
+    # The older dashboards have no sign-in, so nothing starts them unless asked.
+    assert all(parts[f"{tool}-ui"]["profiles"] == ["ui"] for tool in ("tessera", "vestigia", "verityflux"))
+    assert 'SUITE_OLD_DASHBOARDS="${SUITE_OLD_DASHBOARDS:-false}"' in (ROOT / "launch_suite.sh").read_text()

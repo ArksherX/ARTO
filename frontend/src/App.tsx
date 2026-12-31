@@ -17,7 +17,7 @@ import Settings from "./pages/Settings";
 import Login from "./pages/Login";
 import Callback from "./pages/Callback";
 import { tesseraNav, vestigiaNav, verityfluxNav } from "./lib/nav";
-import { requireLogin, isAuthed } from "./lib/auth";
+import { isAuthed } from "./lib/auth";
 import TesseraTokens from "./pages/TesseraTokens";
 import TesseraGatekeeper from "./pages/TesseraGatekeeper";
 import TesseraRevocation from "./pages/TesseraRevocation";
@@ -28,7 +28,7 @@ export default function App() {
   const loc = useLocation();
   if (loc.pathname === "/auth/callback") return <Callback />;
   if (loc.pathname === "/login") return <Login />;
-  if (requireLogin && !isAuthed()) return <Navigate to="/login" replace />;
+  if (!isAuthed()) return <Navigate to="/login" replace />;
 
   return (
     <AppShell>

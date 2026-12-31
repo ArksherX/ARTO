@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { verityflux } from "../lib/api";
-import { setToken, oidcEnabled, authorizeUrl } from "../lib/auth";
+import { setSession, oidcEnabled, authorizeUrl } from "../lib/auth";
 
 export default function Login() {
   const nav = useNavigate();
@@ -12,8 +12,7 @@ export default function Login() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
-  // dev stopgap only (used when OIDC isn't configured)
-  async function devSubmit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setErr("");
@@ -29,14 +28,14 @@ export default function Login() {
         if (code.startsWith("mfa_enrollment_required")) {
           throw new Error("This account needs MFA before it can sign in. Ask an admin to run manage_users.py mfa-enroll.");
         }
-        throw new Error("Login failed");
+        if (r.response?.status === 401) throw new Error("That email and password don't match an account.");
+        if (r.response?.status === 503) throw new Error(code || "Sign-in is not set up.");
+        throw new Error("ARTO isn't answering yet. Try again in a moment.");
       }
-      const token = r.data?.access_token ?? r.data?.token;
-      if (!token) throw new Error("No token returned");
-      setToken(String(token));
+      if (!setSession(r.data)) throw new Error("Sign-in failed. Check that this computer's clock is right.");
       nav("/overview", { replace: true });
     } catch (e: any) {
-      setErr(e?.message || "Login failed");
+      setErr(e?.message || "Sign-in failed");
     } finally {
       setBusy(false);
     }
@@ -62,7 +61,7 @@ export default function Login() {
             Sign in with your organization
           </button>
         ) : (
-          <form onSubmit={devSubmit}>
+          <form onSubmit={submit}>
             <label className="mt-4 block text-[12px] text-muted">Email
               <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
                 className="mt-1 w-full rounded-[9px] border border-bd bg-surface2 px-3 py-2 text-[13px] text-text outline-none focus:border-acc" />
@@ -80,9 +79,12 @@ export default function Login() {
             )}
             <button type="submit" disabled={busy}
               className="mt-5 w-full rounded-[9px] bg-acc px-4 py-2.5 font-display text-[13.5px] font-bold text-white disabled:opacity-60">
-              {busy ? "Signing in…" : "Sign in (dev)"}
+              {busy ? "Signing in…" : "Sign in"}
             </button>
-            <p className="mt-3 text-[11px] text-muted2">OIDC not configured — using the dev login. Set VITE_OIDC_* to enable SSO.</p>
+            <p className="mt-3 text-[11.5px] text-muted">
+              No account yet? On the computer running ARTO:
+              <code className="mt-1 block font-mono">./scripts/users.sh add --role admin --email you@example.com</code>
+            </p>
           </form>
         )}
       </div>

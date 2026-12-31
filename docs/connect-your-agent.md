@@ -4,7 +4,7 @@ One name ties an agent together across the suite. Use the same name in Tessera a
 
 ## 1. Register it in Tessera
 
-In the console (it comes with `./launch_suite.sh`, not with Docker), open **Tessera, Agent Registry** and register the agent with its owner and the tools it may use. Anything not listed is refused: Tessera gives no token for it, and VerityFlux refuses the call. So are calls from an agent nobody registered. A change to the list takes up to five seconds to reach VerityFlux, and if VerityFlux can't reach Tessera it refuses.
+Sign in to the console as an admin, open **Tessera, Agent Registry** and register the agent with its owner and the tools it may use. Anything not listed is refused: Tessera gives no token for it, and VerityFlux refuses the call. So are calls from an agent nobody registered. A change to the list takes up to five seconds to reach VerityFlux, and if VerityFlux can't reach Tessera it refuses.
 
 The list is checked when the suite runs together. VerityFlux on its own has no list to check; `VERITYFLUX_REQUIRE_LISTED_TOOLS` turns the check on or off.
 

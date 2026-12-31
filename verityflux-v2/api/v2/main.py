@@ -1103,7 +1103,8 @@ def _create_registry_api_key(
     return {"record": record, "api_key": full_key}
 
 
-def _decode_jwt_user(token: str) -> Optional[Dict[str, Any]]:
+def _decode_jwt_user(token: str, token_use: str = "access") -> Optional[Dict[str, Any]]:
+    """The signed-in user, or None. A refresh token is no sign-in, and a sign-in can't be used to refresh."""
     secret = _jwt_secret()
     if not secret:
         return None
@@ -1119,6 +1120,8 @@ def _decode_jwt_user(token: str) -> Optional[Dict[str, Any]]:
     try:
         payload = jwt.decode(token, secret, **decode_kwargs)
     except jwt.InvalidTokenError:
+        return None
+    if str(payload.get("token_use") or "access") != token_use:
         return None
 
     organization_id = (
@@ -3082,9 +3085,7 @@ def _mint_jwt(
     Mint a signed JWT that _decode_jwt_user() will accept.
 
     Returns the literal placeholder "eyJ..." when no VERITYFLUX_JWT_SECRET is
-    configured. That preserves the historical behaviour of these endpoints for
-    local/dev use, where get_current_user() falls back to a permissive branch
-    for any bearer token outside strict production mode.
+    configured. Only VERITYFLUX_DEV_AUTH gets that far: see _require_sign_in_setup().
 
     Claim names are chosen to match what _decode_jwt_user() reads: "sub",
     "org_id", "role", "permissions". Audience/issuer are only included when
@@ -3141,6 +3142,12 @@ def _issue_login_response(*, user_id: str, organization_id: str, role: str) -> L
     )
 
 
+def _require_sign_in_setup() -> None:
+    """Without a signing key nobody can sign in, rather than everybody."""
+    if not _jwt_secret() and not _dev_auth_enabled():
+        raise HTTPException(status_code=503, detail="Sign-in is not set up: run ./scripts/init_env.sh, then restart")
+
+
 @app.post("/api/v1/auth/login", response_model=LoginResponse, tags=["Authentication"])
 async def login(request: LoginRequest):
     """
@@ -3152,9 +3159,10 @@ async def login(request: LoginRequest):
     same 401. Users are provisioned with manage_users.py or a bootstrap
     admin from the environment.
 
-    Without a secret (local dev) the historical placeholder token is returned
-    unchanged; get_current_user() is already permissive in that mode.
+    Without a secret nobody can sign in. Only with VERITYFLUX_DEV_AUTH=true, for
+    tests, is a placeholder token returned.
     """
+    _require_sign_in_setup()
     if not _jwt_secret():
         return _issue_login_response(user_id="user-123", organization_id="org-123", role="admin")
 
@@ -3184,6 +3192,12 @@ def _oidc_domain() -> str:
     return os.getenv("OIDC_ISSUER", "").replace("https://", "").replace("http://", "").strip("/")
 
 
+def _oidc_role(email: str) -> str:
+    """People who sign in through their organization can look. The admins are the ones named in OIDC_ADMIN_EMAILS."""
+    admins = {e.lower() for e in _parse_csv_env("OIDC_ADMIN_EMAILS")}
+    return "admin" if email and email.strip().lower() in admins else "analyst"
+
+
 @app.post("/api/v1/auth/oidc/exchange", response_model=LoginResponse, tags=["Authentication"])
 async def oidc_exchange(request: OidcExchangeRequest):
     """Exchange an OIDC authorization code (e.g. Auth0) for an internal session
@@ -3191,7 +3205,8 @@ async def oidc_exchange(request: OidcExchangeRequest):
     returned id_token is verified against the provider's JWKS, and a VerityFlux
     JWT (the shared internal token the suite validates) is minted from its
     claims. Requires OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and
-    VERITYFLUX_JWT_SECRET in the environment.
+    VERITYFLUX_JWT_SECRET in the environment. Everyone comes in as an analyst,
+    except the addresses in OIDC_ADMIN_EMAILS, once the provider has verified them.
     """
     from urllib.parse import urlencode
 
@@ -3234,7 +3249,9 @@ async def oidc_exchange(request: OidcExchangeRequest):
 
     user_id = str(claims.get("email") or claims.get("sub"))
     organization_id = str(claims.get("org_id") or "org-123")
-    return _issue_login_response(user_id=user_id, organization_id=organization_id, role="admin")
+    # An address nobody verified proves nothing: anyone could have typed it in.
+    role = _oidc_role(str(claims.get("email") or "")) if claims.get("email_verified") is True else "analyst"
+    return _issue_login_response(user_id=user_id, organization_id=organization_id, role=role)
 
 
 @app.post("/api/v1/auth/refresh", response_model=LoginResponse, tags=["Authentication"])
@@ -3244,22 +3261,32 @@ async def refresh_token(request: RefreshTokenRequest):
 
     When a JWT secret is configured the supplied refresh token is verified
     and its identity/tenant claims are carried into the new tokens, so a
-    refresh cannot be used to change tenant or escalate role. Without a
-    configured secret this falls back to the historical mock identity, matching
-    login().
+    refresh cannot be used to change tenant or escalate role. An account
+    disabled since then gets nothing, and a changed role takes effect. Without a
+    configured secret this behaves like login().
     """
+    _require_sign_in_setup()
     # result = await auth_service.refresh_session(request.refresh_token)
     user_id = "user-123"
     organization_id = "org-123"
     role = "admin"
 
     if _jwt_secret():
-        claims = _decode_jwt_user(request.refresh_token)
+        claims = _decode_jwt_user(request.refresh_token, token_use="refresh")
         if not claims:
             raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
         user_id = claims["user_id"]
         organization_id = claims["organization_id"]
         role = claims["role"]
+        # People signed in through their organization aren't in this list. They stay admin only while they are named.
+        from core.user_store import list_users
+        known = next((u for u in await asyncio.to_thread(list_users, _doc_store()) if u["user_id"] == user_id), None)
+        if known:
+            if known.get("disabled"):
+                raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+            role = known["role"]
+        elif role == "admin":
+            role = _oidc_role(user_id)
 
     return _issue_login_response(
         user_id=user_id,

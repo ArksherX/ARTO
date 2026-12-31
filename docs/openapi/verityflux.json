@@ -4221,7 +4221,7 @@
     },
     "/api/v1/auth/login": {
       "post": {
-        "description": "Authenticate a user by email and password and issue access/refresh tokens.\n\nWith VERITYFLUX_JWT_SECRET set, credentials are checked against the user\nstore (core/user_store.py) and the token carries that user's id, tenant and\nrole. Unknown email, wrong password and disabled account all return the\nsame 401. Users are provisioned with manage_users.py or a bootstrap\nadmin from the environment.\n\nWithout a secret (local dev) the historical placeholder token is returned\nunchanged; get_current_user() is already permissive in that mode.",
+        "description": "Authenticate a user by email and password and issue access/refresh tokens.\n\nWith VERITYFLUX_JWT_SECRET set, credentials are checked against the user\nstore (core/user_store.py) and the token carries that user's id, tenant and\nrole. Unknown email, wrong password and disabled account all return the\nsame 401. Users are provisioned with manage_users.py or a bootstrap\nadmin from the environment.\n\nWithout a secret nobody can sign in. Only with VERITYFLUX_DEV_AUTH=true, for\ntests, is a placeholder token returned.",
         "operationId": "login_api_v1_auth_login_post",
         "requestBody": {
           "content": {
@@ -4291,7 +4291,7 @@
     },
     "/api/v1/auth/oidc/exchange": {
       "post": {
-        "description": "Exchange an OIDC authorization code (e.g. Auth0) for an internal session\ntoken. The code is exchanged server-side with the client secret, the\nreturned id_token is verified against the provider's JWKS, and a VerityFlux\nJWT (the shared internal token the suite validates) is minted from its\nclaims. Requires OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and\nVERITYFLUX_JWT_SECRET in the environment.",
+        "description": "Exchange an OIDC authorization code (e.g. Auth0) for an internal session\ntoken. The code is exchanged server-side with the client secret, the\nreturned id_token is verified against the provider's JWKS, and a VerityFlux\nJWT (the shared internal token the suite validates) is minted from its\nclaims. Requires OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and\nVERITYFLUX_JWT_SECRET in the environment. Everyone comes in as an analyst,\nexcept the addresses in OIDC_ADMIN_EMAILS, once the provider has verified them.",
         "operationId": "oidc_exchange_api_v1_auth_oidc_exchange_post",
         "requestBody": {
           "content": {
@@ -4333,7 +4333,7 @@
     },
     "/api/v1/auth/refresh": {
       "post": {
-        "description": "Refresh access token using refresh token.\n\nWhen a JWT secret is configured the supplied refresh token is verified\nand its identity/tenant claims are carried into the new tokens, so a\nrefresh cannot be used to change tenant or escalate role. Without a\nconfigured secret this falls back to the historical mock identity, matching\nlogin().",
+        "description": "Refresh access token using refresh token.\n\nWhen a JWT secret is configured the supplied refresh token is verified\nand its identity/tenant claims are carried into the new tokens, so a\nrefresh cannot be used to change tenant or escalate role. An account\ndisabled since then gets nothing, and a changed role takes effect. Without a\nconfigured secret this behaves like login().",
         "operationId": "refresh_token_api_v1_auth_refresh_post",
         "requestBody": {
           "content": {

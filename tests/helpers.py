@@ -40,6 +40,7 @@ class SuiteHarness:
         file_env = load_env_file(self.root / '.env')
         self.env: Dict[str, str] = dict(os.environ)
         self.env.update(file_env)
+        self.env.setdefault('SUITE_OLD_DASHBOARDS', 'true')
         self.tessera_url = self.env.get('TESSERA_API_BASE', 'http://localhost:8001')
         self.vestigia_url = self.env.get('VESTIGIA_API_BASE', 'http://localhost:8002')
         self.verityflux_url = self.env.get('VERITYFLUX_API_BASE', 'http://localhost:8003')

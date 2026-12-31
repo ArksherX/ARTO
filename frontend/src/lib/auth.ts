@@ -1,37 +1,73 @@
-// Browser-held bearer token for production auth. In dev the Vite proxy injects
-// each service's key, so login is not required (VITE_REQUIRE_LOGIN defaults
-// off); in production set VITE_REQUIRE_LOGIN=true and the app gates on a token.
-//
-// VerityFlux /api/v1/auth/login verifies credentials and mints the shared session
-// JWT that all three services accept (FE-1). Without VERITYFLUX_JWT_SECRET
-// (local dev) it still returns a placeholder token.
-const KEY = "arto-token";
+// The console always asks for a sign-in. VerityFlux /api/v1/auth/login checks the password and gives a short
+// access token, which all three services accept, and a longer refresh token, which is only good for renewing it.
+const ACCESS = "arto-token";
+const REFRESH = "arto-refresh";
 
-export function getToken(): string {
+function read(key: string): string {
   try {
-    return localStorage.getItem(KEY) ?? "";
+    return localStorage.getItem(key) ?? "";
   } catch {
     return "";
   }
 }
-export function setToken(t: string): void {
+/** Seconds until this token runs out; 0 or less when it has, or when it isn't a token. */
+function secondsLeft(token: string): number {
   try {
-    localStorage.setItem(KEY, t);
+    const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return Number(JSON.parse(atob(part)).exp) - Date.now() / 1000 || 0;
   } catch {
-    /* ignore */
+    return 0;
   }
 }
-export function clearToken(): void {
+export function setSession(d: { access_token?: string; refresh_token?: string } | undefined): boolean {
+  if (!d?.access_token || secondsLeft(d.access_token) <= 0) return false;
   try {
-    localStorage.removeItem(KEY);
+    localStorage.setItem(ACCESS, d.access_token);
+    localStorage.setItem(REFRESH, d.refresh_token ?? "");
+    return true;
+  } catch {
+    return false;
+  }
+}
+export function clearSession(): void {
+  try {
+    localStorage.removeItem(ACCESS);
+    localStorage.removeItem(REFRESH);
   } catch {
     /* ignore */
   }
 }
 export function isAuthed(): boolean {
-  return getToken().length > 0;
+  return secondsLeft(read(ACCESS)) > 0 || secondsLeft(read(REFRESH)) > 0;
 }
-export const requireLogin = import.meta.env.VITE_REQUIRE_LOGIN === "true";
+export function signOut(): void {
+  clearSession();
+  if (window.location.pathname !== "/login") window.location.replace("/login");
+}
+
+let renewing: Promise<void> | null = null;
+/** A token that still works, renewed when it is about to run out. Empty when the person has to sign in again. */
+export async function freshToken(verityfluxBase: string): Promise<string> {
+  if (secondsLeft(read(ACCESS)) < 60 && secondsLeft(read(REFRESH)) > 0) {
+    renewing ??= (async () => {
+      try {
+        const r = await fetch(`${verityfluxBase}/api/v1/auth/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: read(REFRESH) }),
+        });
+        if (r.ok) setSession(await r.json());
+        else if (r.status === 401) clearSession();
+      } catch {
+        /* the service is away for a moment: keep the sign-in and try again on the next request */
+      } finally {
+        renewing = null;
+      }
+    })();
+    await renewing;
+  }
+  return secondsLeft(read(ACCESS)) > 0 ? read(ACCESS) : "";
+}
 
 // OIDC (Auth0) config — all non-secret, safe in the browser. The client secret
 // stays server-side (VerityFlux does the code exchange).
@@ -46,7 +82,7 @@ export function oidcEnabled(): boolean {
   return Boolean(oidc.domain && oidc.clientId);
 }
 export function authorizeUrl(): string {
-  const state = Math.random().toString(36).slice(2);
+  const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
   try {
     sessionStorage.setItem("arto-oidc-state", state);
   } catch {

@@ -48,6 +48,7 @@ add VESTIGIA_API_KEY 32
 add VERITYFLUX_API_KEY 32
 add VERITYFLUX_MCP_TOOL_SECRET 32
 add VERITYFLUX_MANIFEST_KEY 32
+add VERITYFLUX_JWT_SECRET 32  # signs console sign-ins
 add ARTO_DB_PASSWORD 24
 # Which layout the Docker data is in. An older database must be moved first, so it is not marked as moved here.
 if [[ -z "${ARTO_DATA_LAYOUT:-}" ]] && ! grep -q "^ARTO_DATA_LAYOUT=" .env; then
