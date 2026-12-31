@@ -160,3 +160,46 @@ def test_corrupt_state_does_not_break_startup(api, tmp_path):
     (tmp_path / "soc_state.json").write_text('{"alerts": {"x": {"severity": "not-a-level", "id": "x"}}, "incidents": 7}')
     a = api(ORG_A)
     assert a.get("/api/v1/soc/alerts").status_code == 200
+
+
+def _agents(monkeypatch, *rows):
+    monkeypatch.setattr(main, "AGENT_STORE", {str(i): {"id": str(i), "organization_id": org, "status": status}
+                                              for i, (org, status) in enumerate(rows)})
+
+
+def test_the_figures_are_counted_not_made_up(api, monkeypatch):
+    _agents(monkeypatch, ("org-a", "healthy"), ("org-a", "quarantined"), ("org-b", "healthy"))
+    calm = api(ORG_B).get("/api/v1/soc/metrics").json()
+    assert calm["threat_level"] == "green" and calm["events"]["total"] == 0 and calm["agents"]["total"] == 1
+
+    for _ in range(3):
+        assert api(ORG_A).post("/api/v1/soc/events", json=_event()).status_code == 200
+    seen = api(ORG_A).get("/api/v1/soc/metrics").json()
+    assert seen["events"]["total"] == 3 and seen["events"]["blocked"] == 3
+    assert seen["alerts"]["total"] >= 1 and seen["incidents"]["open"] >= 1
+    assert seen["agents"] == {"total": 2, "healthy": 1, "unhealthy": 0, "quarantined": 1}
+    assert seen["threat_level"] != "green"
+    assert api(ORG_A).get("/api/v1/soc/threat-level").json()["threat_level"] == seen["threat_level"]
+    # Another organization's trouble does not show.
+    assert api(ORG_B).get("/api/v1/soc/metrics").json()["events"]["total"] == 0
+    assert api(ORG_B).get("/api/v1/soc/threat-level").json()["threat_level"] == "green"
+
+
+def test_a_missed_deadline_and_more_than_a_hundred_incidents_count(api, monkeypatch):
+    from datetime import timedelta
+
+    from core.soc.soc_command_center import datetime as clock
+
+    _agents(monkeypatch)
+    for n in range(105):
+        r = api(ORG_A).post("/api/v1/soc/incidents", json={"title": f"i{n}", "description": "d", "incident_type": "policy_violation", "priority": "p4_low"})
+        assert r.status_code == 200, r.text
+    first = next(iter(main._soc().incident_manager._incidents.values()))
+    first.response_due_at = clock.utcnow() - timedelta(minutes=1)
+    figures = api(ORG_A).get("/api/v1/soc/metrics").json()
+    assert figures["incidents"]["total"] == 105
+    assert figures["sla"]["breaches"] == 1 and figures["sla"]["compliance_rate"] < 100
+
+
+def test_an_unknown_period_is_refused(api):
+    assert api(ORG_A).get("/api/v1/soc/metrics?period=forever").status_code == 422

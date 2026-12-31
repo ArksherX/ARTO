@@ -126,7 +126,7 @@ class PostgresSocStore:
 
     def __init__(self, dsn: str, pool_min: int = 1, pool_max: int = 5):
         import psycopg2.pool
-        self._pool = psycopg2.pool.SimpleConnectionPool(pool_min, pool_max, dsn)
+        self._pool = psycopg2.pool.ThreadedConnectionPool(pool_min, pool_max, dsn)
         with self._conn() as cur:
             cur.execute(self.DDL)
 

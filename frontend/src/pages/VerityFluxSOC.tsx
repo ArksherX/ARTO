@@ -4,7 +4,7 @@ import { useSoc } from "../data/soc.live";
 import { SAMPLES } from "../lib/samples";
 
 const THREAT_TONE: Record<string, string> = {
-  green: "var(--ok)", low: "var(--ok)", medium: "var(--med)", high: "var(--high)",
+  green: "var(--ok)", low: "var(--ok)", yellow: "var(--med)", medium: "var(--med)", orange: "var(--high)", high: "var(--high)",
   critical: "var(--crit)", red: "var(--crit)",
 };
 
@@ -32,8 +32,8 @@ export default function VerityFluxSOC() {
         <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <Kpi label="Open incidents" value={String(m.incidentsOpen)} tone={m.incidentsOpen > 0 ? "var(--crit)" : undefined} meta={`${m.incidentsTotal} total`} />
-            <Kpi label="SLA compliance" value={`${m.slaCompliance}%`} tone={m.slaCompliance >= 99 ? "var(--ok)" : "var(--high)"} meta={`${m.slaBreaches} breaches`} />
-            <Kpi label="Events · 24h" value={m.eventsTotal.toLocaleString()} meta={`${m.blocked} blocked`} />
+            <Kpi label="SLA compliance" value={m.incidentsTotal ? `${Math.round(m.slaCompliance)}%` : "None yet"} tone={!m.incidentsTotal ? undefined : m.slaCompliance >= 99 ? "var(--ok)" : "var(--high)"} meta={m.incidentsTotal ? `${m.slaBreaches} breaches` : "no incidents"} />
+            <Kpi label="Events, 24h" value={m.eventsTotal.toLocaleString()} meta={`${m.blocked} blocked`} />
             <Kpi label="Blocked" value={String(m.blocked)} tone={m.blocked > 0 ? "var(--crit)" : undefined} />
             <Kpi label="Alerts" value={String(m.alertsTotal)} meta={`${m.alertsNew} new`} />
             <Kpi label="Agents healthy" value={`${m.agentsHealthy}/${m.agentsTotal}`} tone={m.agentsTotal && m.agentsHealthy < m.agentsTotal ? "var(--high)" : "var(--ok)"} />
@@ -41,9 +41,9 @@ export default function VerityFluxSOC() {
           <Card className="mt-4">
             <h3 className="font-display text-sm font-bold">Operational readiness</h3>
             <p className="mt-2 max-w-[70ch] text-[13px] text-muted">
-              Threat level <b style={{ color: tone }}>{m.threat}</b>. Incidents, alerts and agent
-              health aggregate the VerityFlux SOC surface; drill into Incidents and Agent
-              Monitoring for detail.
+              Threat level <b style={{ color: tone }}>{m.threat}</b>. It looks at the last hour of events and incidents, and at
+              quarantined agents. Events are the tool calls VerityFlux blocked, and what your own tools report. Calls
+              it allowed are in the Vestigia record, not here.
             </p>
           </Card>
         </>
