@@ -1,6 +1,6 @@
 // Live data for the Overview posture screen, aggregated across all three
 // services via their typed clients. Uses only public endpoints (Tessera/Vestigia
-// /health + efficacy; VerityFlux efficacy + sessions — the VerityFlux key is
+// /health + efficacy; VerityFlux SOC figures + sessions — the VerityFlux key is
 // attached by the dev proxy). Defensive: falls back to sample when nothing is
 // reachable, and fills any missing piece from sample.
 import { useQuery } from "@tanstack/react-query";
@@ -45,33 +45,34 @@ export function useOverview() {
   return useQuery<Sourced<OverviewModel>>({
     queryKey: ["overview"],
     queryFn: async () => {
-      const [tHealth, tEff, vHealth, vfEff, vfSessions] = await Promise.allSettled([
+      const [tHealth, tEff, vHealth, vfSoc, vfSessions] = await Promise.allSettled([
         get(tessera, "/health"),
         get(tessera, "/security/efficacy"),
         get(vestigia, "/health"),
-        get(verityflux, "/api/v2/efficacy/report"),
+        get(verityflux, "/api/v1/soc/metrics"),
         get(verityflux, "/api/v2/sessions"),
       ]);
-      const anyLive = [tHealth, tEff, vHealth, vfEff, vfSessions].some((r) => r.status === "fulfilled");
+      const anyLive = [tHealth, tEff, vHealth, vfSoc, vfSessions].some((r) => r.status === "fulfilled");
       if (!anyLive) return { source: "sample", data: SAMPLE };
 
       const th = val(tHealth) as any;
       const teff = val(tEff) as any;
       const vh = val(vHealth) as any;
-      const vfe = val(vfEff) as any;
+      const vfs = val(vfSoc) as any;
       const vsess = val(vfSessions) as any;
 
       const agents = num(th?.agents, NaN);
       const denied = num(teff?.denied_total, 0);
       const ledgerValid: boolean | undefined = typeof vh?.ledger_valid === "boolean" ? vh.ledger_valid : undefined;
       const events = num(vh?.total_events, NaN);
-      const vfDecisions = num(vfe?.total_decisions, NaN);
-      const vfOpen = num(vfe?.escalated, 0);
+      const vfBlocked = num(vfs?.events?.blocked, NaN);
+      const vfOpen = num(vfs?.incidents?.open, 0);
+      const incidents = `${vfOpen} open incident${vfOpen === 1 ? "" : "s"}`;
       const sessions = Array.isArray(vsess) ? vsess.length : num(vsess?.total, NaN);
 
       // A tool that did not answer is a problem to look at, never "all clear".
       const missing = [
-        !th && !teff ? "Tessera" : "", !vh ? "Vestigia" : "", !vfe && !vsess ? "VerityFlux" : "",
+        !th && !teff ? "Tessera" : "", !vh ? "Vestigia" : "", !vfs && !vsess ? "VerityFlux" : "",
       ].filter(Boolean);
       const issues =
         (ledgerValid === false ? 1 : 0) + (denied > 0 ? 1 : 0) + (vfOpen > 0 ? 1 : 0);
@@ -81,12 +82,12 @@ export function useOverview() {
         posture: missing.length
           ? { title: "Not fully checked", detail: `No answer from ${missing.join(", ")}`, tone: ledgerValid === false ? "crit" : "high" }
           : issues
-          ? { title: "Attention needed", detail: `${issues} item${issues > 1 ? "s" : ""} need review`, tone: ledgerValid === false ? "crit" : "high" }
+          ? { title: "Attention needed", detail: issues > 1 ? `${issues} items need review` : "1 item needs review", tone: ledgerValid === false ? "crit" : "high" }
           : { title: "All clear", detail: "no open items", tone: "ok" },
         kpis: [
           { label: "Agents governed", value: Number.isNaN(agents) ? "—" : agents.toLocaleString(), meta: "Tessera" },
           { label: "Ledger integrity", value: integrityVal, meta: Number.isNaN(events) ? "Vestigia" : `${events.toLocaleString()} events`, tone: ledgerValid === undefined ? undefined : ledgerValid ? "var(--ok)" : "var(--crit)" },
-          { label: "Detections · 24h", value: Number.isNaN(vfDecisions) ? "—" : String(vfDecisions), meta: `${vfOpen} open`, tone: vfOpen > 0 ? "var(--crit)" : undefined },
+          { label: "Tool calls blocked · 24h", value: Number.isNaN(vfBlocked) ? "—" : String(vfBlocked), meta: vfs ? incidents : "VerityFlux", tone: vfOpen > 0 ? "var(--crit)" : undefined },
         ],
         pillars: [
           {
@@ -111,10 +112,10 @@ export function useOverview() {
             key: "verityflux", name: "VerityFlux", role: "Runtime detection",
             stats: [
               { v: Number.isNaN(sessions) ? "—" : String(sessions), k: "sessions" },
-              { v: vfe ? String(vfOpen) : "—", k: "open", tone: vfOpen > 0 ? "var(--crit)" : undefined },
+              { v: vfs ? String(vfOpen) : "—", k: "open incidents", tone: vfOpen > 0 ? "var(--crit)" : undefined },
             ],
-            sev: vfOpen > 0 ? "crit" : vfe ? "ok" : "high",
-            sevLabel: vfOpen > 0 ? `${vfOpen} escalated` : vfe ? "Nothing escalated" : "No answer",
+            sev: vfOpen > 0 ? "crit" : vfs ? "ok" : "high",
+            sevLabel: vfOpen > 0 ? incidents : vfs ? "No open incidents" : "No answer",
           },
         ],
       };

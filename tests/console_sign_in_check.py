@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:5173").rstrip("/")
-READ = ("tessera/agents/list", "vestigia/events", "verityflux/api/v1/soc/agents")
+READ = ("tessera/agents/list", "vestigia/events", "verityflux/api/v1/soc/agents", "verityflux/api/v1/soc/metrics")
 failed = 0
 
 

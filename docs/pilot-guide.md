@@ -26,7 +26,7 @@ You need Python 3.11 or newer and a Linux machine that isn't used for anything i
 |---|---|
 | Ask the agent for something ordinary | It works, and the call is in Vestigia |
 | Have it use a wrapped tool that isn't on its list | Refused, with the reason in Vestigia |
-| Have it try that tool twice more within the hour | One incident in the console, under **VerityFlux, SOC Command** |
+| Have it try that tool twice more within the hour | One incident in the console, under **VerityFlux, Incidents** |
 | Have it read a file holding a made-up password, then email it | VerityFlux refuses the email |
 | Mark a tool as needing approval and use it | The call waits for a person |
 | Stop the agent, then ask for something ordinary | Refused, and its token no longer works |

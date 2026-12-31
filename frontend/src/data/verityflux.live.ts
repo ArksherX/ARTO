@@ -162,6 +162,7 @@ export function useDetections() {
         const raw = r.data as any;
         const items: any[] = raw?.items ?? (Array.isArray(raw) ? raw : []);
         const mapped: Detection[] = items
+          .filter((e) => !String(e?.event_type ?? "").startsWith("tool_call_")) // those are under Recent tool calls
           .map((e): Detection | null => {
             const time = e?.timestamp ?? e?.time ?? e?.created_at;
             const input = e?.input ?? e?.message ?? e?.description ?? e?.detail;

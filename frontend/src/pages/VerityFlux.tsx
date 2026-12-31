@@ -168,7 +168,7 @@ export default function VerityFlux() {
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
             <div>
               <h3 className="font-display text-sm font-bold">Detection stream</h3>
-              <p className="text-[12px] text-muted">Per-input verdicts across user, tool, memory &amp; data channels</p>
+              <p className="text-[12px] text-muted">What your own tools report. Blocked tool calls are above</p>
             </div>
             <SourceTag source={detSource} />
           </div>
@@ -219,10 +219,10 @@ export default function VerityFlux() {
               <span>turns <b className="font-mono font-normal text-text">{traj.points.length}</b></span>
             </div>
             {traj.points.length ? <TrajectoryChart t={traj} /> : <p className="py-6 text-center text-[12.5px] text-muted">No sessions yet.</p>}
-            <div className="mt-3 flex items-center gap-2.5 rounded-[9px] border px-3 py-2.5 text-[12px]" style={{ background: "color-mix(in srgb, var(--crit) 13%, transparent)", borderColor: "var(--crit)" }}>
+            {traj.points.length > 0 && <div className="mt-3 flex items-center gap-2.5 rounded-[9px] border px-3 py-2.5 text-[12px]" style={{ background: "color-mix(in srgb, var(--crit) 13%, transparent)", borderColor: "var(--crit)" }}>
               <span className="h-2 w-2 shrink-0 rounded-full bg-crit" />
               <span>A turning point opens an escalation contract (report-only) for dual-control review.</span>
-            </div>
+            </div>}
           </Card>
 
           {SAMPLES && (
