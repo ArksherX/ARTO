@@ -33,6 +33,7 @@ export const vestigiaNav: NavItem[] = [
 export const verityfluxNav: NavItem[] = [
   { to: "/verityflux", label: "Firewall Activity", end: true },
   { to: "/verityflux/soc", label: "SOC Command" },
+  { to: "/verityflux/incidents", label: "Incidents" },
   { to: "/verityflux/agents", label: "Agent Monitoring" },
   { to: "/verityflux/runtime", label: "Runtime" },
 ];

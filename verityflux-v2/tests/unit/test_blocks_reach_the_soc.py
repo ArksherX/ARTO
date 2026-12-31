@@ -130,13 +130,14 @@ async def test_an_alert_is_about_one_agent_of_one_organization():
 
 
 @pytest.mark.asyncio
-async def test_a_new_incident_only_after_the_last_one_was_closed():
+@pytest.mark.parametrize("finished", [IncidentStatus.RESOLVED, IncidentStatus.CLOSED, IncidentStatus.FALSE_POSITIVE])
+async def test_a_new_incident_only_after_the_last_one_was_closed(finished):
     soc = SOCCommandCenter()
     for _ in range(20):
         await soc.process_event(event(severity="critical"))
     incidents = soc.incident_manager._incidents
     assert len(incidents) == 1
-    next(iter(incidents.values())).status = IncidentStatus.RESOLVED
+    next(iter(incidents.values())).status = finished
     await soc.process_event(event(severity="critical"))
     await soc.process_event(event(severity="critical"))
     assert len(incidents) == 2
@@ -179,3 +180,24 @@ async def test_a_tool_nobody_listed_stays_a_small_matter():
         alert = await soc.process_event(event(agent="z", kind="tool_call_refused"))
     assert alert.severity == EventSeverity.HIGH and alert.title.startswith("HIGH: ")
     assert [i.priority.value for i in soc.incident_manager._incidents.values()] == ["p2_high"]
+
+
+@pytest.mark.parametrize("how", ["solved", "false alarm"])
+def test_an_incident_closed_in_time_misses_no_deadline(api, how):
+    from datetime import timedelta
+
+    for _ in range(3):
+        call(api(ORG_A), agent="helper", tool="send_email")
+    found = api(ORG_A).get("/api/v1/soc/incidents").json()["items"][0]
+    assert found["title"] == "HIGH: Tool calls refused on helper"
+    path = f"/api/v1/soc/incidents/{found['id']}"
+    if how == "solved":
+        answer = api(ORG_A).post(f"{path}/resolve", json={"root_cause": "x", "resolution_summary": "listed it"})
+    else:
+        answer = api(ORG_A).patch(path, json={"status": "false_positive", "resolution_summary": "a test"})
+    assert answer.status_code == 200, answer.text
+    incident = main._soc().incident_manager.get_incident(found["id"])
+    incident.response_due_at -= timedelta(days=9)
+    incident.resolution_due_at -= timedelta(days=9)
+    seen = figures(api(ORG_A))
+    assert seen["incidents"]["open"] == 0 and seen["sla"]["breaches"] == 0

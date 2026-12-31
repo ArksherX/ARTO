@@ -377,6 +377,24 @@ def _tenant_storage_enabled() -> bool:
     return _env_enabled("VERITYFLUX_TENANT_SCOPED_STORAGE")
 
 
+def _home_organization(organization_id: Any) -> str:
+    """The organization a person or record belongs to.
+
+    One installation is one organization. The suite's own keys file under "org-123" and accounts are made in
+    "default": they are the same place. Only storage kept apart per tenant can hold a tenant called "default".
+    """
+    org = str(organization_id or "").strip()
+    return "org-123" if not org or (org == "default" and not _tenant_storage_enabled()) else org
+
+
+def _adopt_default_records() -> None:
+    """Records saved while people signed in to "default" belong to the installation like all others."""
+    for store in (SCAN_STORE, SKILL_ASSESSMENT_STORE, AGENT_STORE, APPROVAL_STORE, API_KEY_STORE):
+        for record in store.values():
+            if record.get("organization_id") == "default":
+                record["organization_id"] = _home_organization("default")
+
+
 def _tenant_data_root() -> FSPath:
     env_path = os.getenv("VERITYFLUX_TENANT_DATA_ROOT")
     if env_path:
@@ -1128,7 +1146,6 @@ def _decode_jwt_user(token: str, token_use: str = "access") -> Optional[Dict[str
         payload.get("org_id")
         or payload.get("organization_id")
         or payload.get("tenant_id")
-        or "org-123"
     )
     role = str(payload.get("role") or "api_user")
     permissions = _normalize_permissions(payload.get("permissions") or payload.get("scopes"))
@@ -1136,7 +1153,7 @@ def _decode_jwt_user(token: str, token_use: str = "access") -> Optional[Dict[str
         permissions.append("admin")
     return {
         "user_id": str(payload.get("sub") or payload.get("user_id") or "jwt-user"),
-        "organization_id": str(organization_id),
+        "organization_id": _home_organization(organization_id),
         "role": role,
         "permissions": permissions,
         "auth_type": "jwt",
@@ -2378,6 +2395,7 @@ async def lifespan(app: FastAPI):
         _load_skill_assessment_store()
         _load_approval_store()
         _load_api_key_store()
+        _adopt_default_records()
 
         logger.info("Services initialized successfully")
         
@@ -3130,6 +3148,7 @@ def _mint_jwt(
 
 def _issue_login_response(*, user_id: str, organization_id: str, role: str) -> LoginResponse:
     """Build a LoginResponse carrying freshly minted access/refresh tokens."""
+    organization_id = _home_organization(organization_id)
     return LoginResponse(
         access_token=_mint_jwt(
             user_id=user_id,
