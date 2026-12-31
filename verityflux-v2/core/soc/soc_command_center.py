@@ -315,8 +315,9 @@ class Incident:
         # Set SLA deadlines based on priority
         if self.priority in SLA_CONFIG:
             sla = SLA_CONFIG[self.priority]
-            self.response_due_at = self.created_at + timedelta(minutes=sla["response_time_minutes"])
-            self.resolution_due_at = self.created_at + timedelta(hours=sla["resolution_time_hours"])
+            # Kept when an incident is read back: its priority, and so its deadlines, may have been raised since.
+            self.response_due_at = self.response_due_at or self.created_at + timedelta(minutes=sla["response_time_minutes"])
+            self.resolution_due_at = self.resolution_due_at or self.created_at + timedelta(hours=sla["resolution_time_hours"])
     
     def add_timeline_event(self, event_type: str, description: str, user: str = "system"):
         """Add event to incident timeline"""
@@ -338,6 +339,18 @@ class Incident:
             "is_internal": is_internal,
         })
     
+    def raise_priority(self, priority: IncidentPriority, why: str) -> None:
+        """Something worse happened in the same incident: raise its priority and bring its deadlines forward."""
+        order = [p.value for p in IncidentPriority]
+        if order.index(priority.value) >= order.index(self.priority.value):
+            return
+        self.priority = priority
+        now, sla = datetime.utcnow(), SLA_CONFIG[priority]
+        response, resolution = now + timedelta(minutes=sla["response_time_minutes"]), now + timedelta(hours=sla["resolution_time_hours"])
+        self.response_due_at = min(self.response_due_at or response, response)
+        self.resolution_due_at = min(self.resolution_due_at or resolution, resolution)
+        self.add_timeline_event("priority_raised", f"Priority raised to {priority.value}: {why}")
+
     def check_sla_breach(self) -> Tuple[bool, bool]:
         """Check if SLA is breached. Returns (response_breached, resolution_breached)"""
         now = datetime.utcnow()
@@ -585,6 +598,8 @@ class AlertCorrelationEngine:
         
         # Active alerts by correlation key
         self._active_alerts: Dict[str, Alert] = {}
+        # For the rules about several agents: which agents were seen, and when
+        self._agents_seen: Dict[str, Dict[str, datetime]] = {}
         
         # Correlation rules
         self._correlation_rules: List[Dict] = []
@@ -628,39 +643,44 @@ class AlertCorrelationEngine:
     
     def process_event(self, event: SecurityEvent) -> Optional[Alert]:
         """
-        Process a security event and return an alert if triggered
-        
-        Returns:
-            Alert if new or updated, None if event was absorbed into existing alert
+        Put a security event into an alert: the agent's active one for this kind of event, or a new one.
+
+        An alert is about one agent of one organization, so nobody stops the wrong agent. When several agents
+        of an organization have the same trouble at once, or share an address, a new alert starts one step higher.
         """
-        # Generate correlation keys for each rule
+        now = datetime.utcnow()
+        widespread = False
         for rule in self._correlation_rules:
-            correlation_key = self.generate_correlation_key(event, rule["fields"])
-            full_key = f"{rule['name']}:{correlation_key}"
-            
-            # Check if alert exists for this key
-            if full_key in self._active_alerts:
-                alert = self._active_alerts[full_key]
-                
-                # Check if within dedup window
-                if datetime.utcnow() - alert.last_seen < self.dedup_window:
-                    # Update existing alert
-                    alert.event_ids.append(event.id)
-                    alert.event_count += 1
-                    alert.last_seen = datetime.utcnow()
-                    
-                    # Escalate severity if threshold reached
-                    if rule.get("severity_escalation") and alert.event_count >= rule.get("threshold", 3):
-                        alert = self._escalate_severity(alert)
-                    
-                    return alert
-        
-        # Create new alert
-        primary_key = self.generate_correlation_key(
-            event, 
-            ["agent_id", "event_type"]
-        )
-        
+            key = self._rule_key(rule, event)
+            if key is None:
+                continue
+            if rule["name"] == "same_agent_same_attack":
+                continue
+            agents = self._agents_seen.setdefault(key, {})
+            agents[event.agent_id] = now
+            window = timedelta(seconds=rule["window_seconds"])
+            for agent in [a for a, seen in agents.items() if now - seen > window]:
+                del agents[agent]
+            widespread = widespread or (rule["severity_escalation"] and len(agents) >= rule["threshold"])
+        # A refused call is the rules at work, often a tool nobody listed. Only its own repeats count.
+        refused = event.event_type == "tool_call_refused"
+
+        rule = self._correlation_rules[0]
+        key = self._rule_key(rule, event)
+        alert = self._active_alerts.get(key)
+        if alert and now - alert.last_seen < self.dedup_window:
+            alert.event_ids = (alert.event_ids + [event.id])[-self.MAX_EVENT_IDS:]
+            alert.event_count += 1
+            alert.last_seen = now
+            order = list(EventSeverity)
+            if order.index(event.severity) < order.index(alert.severity):
+                # Something worse than this alert was about so far: say so.
+                self._set_severity(alert, event.severity)
+                alert.description = self._generate_alert_description(event)
+            elif alert.event_count >= rule["threshold"] and not (refused and alert.severity == EventSeverity.HIGH):
+                alert = self._escalate_severity(alert)
+            return alert
+
         alert = Alert(
             title=self._generate_alert_title(event),
             description=self._generate_alert_description(event),
@@ -668,17 +688,21 @@ class AlertCorrelationEngine:
             organization_id=event.organization_id,
             agent_id=event.agent_id,
             event_ids=[event.id],
-            correlation_key=primary_key,
+            correlation_key=self.generate_correlation_key(event, rule["fields"]),
         )
-        
-        # Store in active alerts
-        for rule in self._correlation_rules:
-            correlation_key = self.generate_correlation_key(event, rule["fields"])
-            full_key = f"{rule['name']}:{correlation_key}"
-            self._active_alerts[full_key] = alert
-        
+        if widespread and not refused:
+            self._escalate_severity(alert)
+        self._active_alerts[key] = alert
         return alert
-    
+
+    MAX_EVENT_IDS = 200  # event_count keeps the full number
+
+    def _rule_key(self, rule: Dict, event: SecurityEvent) -> Optional[str]:
+        """Where a rule files this event, or None when the event lacks what the rule compares."""
+        if any(not getattr(event, field, "") for field in rule["fields"] if field == "source_ip"):
+            return None
+        return f"{rule['name']}:{self.generate_correlation_key(event, ['organization_id'] + rule['fields'])}"
+
     def _generate_alert_title(self, event: SecurityEvent) -> str:
         """Generate alert title from event"""
         return f"{event.severity.value.upper()}: {event.event_type} on {event.agent_name or event.agent_id}"
@@ -712,9 +736,17 @@ class AlertCorrelationEngine:
         
         current_idx = severity_order.index(alert.severity)
         if current_idx < len(severity_order) - 1:
-            alert.severity = severity_order[current_idx + 1]
+            self._set_severity(alert, severity_order[current_idx + 1])
         
         return alert
+
+    @staticmethod
+    def _set_severity(alert: Alert, severity: EventSeverity) -> None:
+        """Change the severity, and the word for it at the start of the title."""
+        old = f"{alert.severity.value.upper()}: "
+        if alert.title.startswith(old):
+            alert.title = f"{severity.value.upper()}: {alert.title[len(old):]}"
+        alert.severity = severity
     
     def cleanup_expired_alerts(self):
         """Remove expired alerts from active tracking"""
@@ -1409,9 +1441,18 @@ class SOCCommandCenter:
 
     def flush_to_store(self) -> int:
         """Write only the items and events this instance changed. Returns how many items were written."""
-        store = getattr(self, "_store", None)
-        if store is None:
-            return 0
+        changes = self.take_changes()
+        try:
+            self.write_changes(changes)
+        except Exception:
+            self.put_back(changes)
+            raise
+        return len(changes[0])
+
+    def take_changes(self):
+        """What this instance changed since the last save, marked as saved. Hand it to write_changes."""
+        if getattr(self, "_store", None) is None:
+            return [], [], {}
         dirty = []
         hashes = {}
         for key, (kind, item_id, org, doc) in self._current_items().items():
@@ -1419,12 +1460,28 @@ class SOCCommandCenter:
             if self._synced_hash.get(key) != digest:
                 dirty.append((kind, item_id, org, doc))
                 hashes[key] = digest
-        store.upsert_items(dirty)
+        before = {key: self._synced_hash.get(key) for key in hashes}
         self._synced_hash.update(hashes)
         events = [(e.id, e.organization_id, _dc_dump(e)) for e in self._events if e.id not in self._persisted_event_ids]
-        store.append_events(events, self._event_keep)
         self._persisted_event_ids.update(e[0] for e in events)
-        return len(dirty)
+        return dirty, events, before
+
+    def write_changes(self, changes) -> None:
+        """Save what take_changes returned. Touches nothing the engine works on, so it can run in a thread."""
+        dirty, events, _ = changes
+        if dirty or events:
+            self._store.upsert_items(dirty)
+            self._store.append_events(events, self._event_keep)
+
+    def put_back(self, changes) -> None:
+        """The save failed: count the changes as unsaved again, so the next save takes them along."""
+        _, events, before = changes
+        for key, digest in before.items():
+            if digest is None:
+                self._synced_hash.pop(key, None)
+            else:
+                self._synced_hash[key] = digest
+        self._persisted_event_ids.difference_update(e[0] for e in events)
 
     # =========================================================================
     # EVENT PROCESSING
@@ -1466,6 +1523,14 @@ class SOCCommandCenter:
                 except Exception as e:
                     logger.error(f"Alert handler error: {e}")
             
+            incident = self.incident_manager.get_incident(alert.incident_id) if alert.incident_id else None
+            if incident and incident.status not in (IncidentStatus.RESOLVED, IncidentStatus.CLOSED):
+                worse = {EventSeverity.CRITICAL: IncidentPriority.P1_CRITICAL, EventSeverity.HIGH: IncidentPriority.P2_HIGH}
+                if event.severity in worse:
+                    incident.raise_priority(worse[event.severity], alert.title)
+                    if incident.title.partition(": ")[2] == alert.title.partition(": ")[2]:
+                        incident.title = alert.title  # the same words, with the new severity
+
             # Check if should create incident
             if self._should_create_incident(alert):
                 incident = self.incident_manager.create_incident_from_alert(alert)
@@ -1501,6 +1566,10 @@ class SOCCommandCenter:
     
     def _should_create_incident(self, alert: Alert) -> bool:
         """Determine if alert should trigger incident creation"""
+        # One incident per alert, until someone has closed it and the trouble goes on.
+        current = self.incident_manager.get_incident(alert.incident_id) if alert.incident_id else None
+        if current and current.status not in (IncidentStatus.RESOLVED, IncidentStatus.CLOSED):
+            return False
         # Create incident for high/critical severity
         if alert.severity in [EventSeverity.CRITICAL, EventSeverity.HIGH]:
             return True
@@ -1623,7 +1692,8 @@ class SOCCommandCenter:
             start_time = datetime.utcnow() - timedelta(hours=24)
         
         # Incident metrics
-        incidents, _ = self.incident_manager.list_incidents(organization_id=organization_id)
+        incidents, _ = self.incident_manager.list_incidents(
+            organization_id=organization_id, limit=max(1, len(self.incident_manager._incidents)))
         period_incidents = [i for i in incidents if i.created_at >= start_time]
         
         metrics.total_incidents = len(period_incidents)
@@ -1645,6 +1715,7 @@ class SOCCommandCenter:
             metrics.incidents_by_status[status] = metrics.incidents_by_status.get(status, 0) + 1
             
             # SLA tracking
+            incident.check_sla_breach()
             if incident.sla_response_breached or incident.sla_resolution_breached:
                 metrics.sla_breaches_count += 1
         
@@ -1732,8 +1803,8 @@ class SOCCommandCenter:
         
         return metrics
     
-    def get_threat_level(self, organization_id: str = None) -> str:
-        """Get current threat level (green/yellow/orange/red)"""
+    def get_threat_level(self, organization_id: str = None, quarantined_agents: Optional[int] = None) -> str:
+        """Get current threat level (green/yellow/orange/red). quarantined_agents: when the caller keeps the agents itself."""
         metrics = self.get_metrics(organization_id, period="1h")
         
         # Calculate threat score
@@ -1751,7 +1822,7 @@ class SOCCommandCenter:
         score += metrics.sla_breaches_count * 15
         
         # Quarantined agents
-        score += metrics.quarantined_agents * 25
+        score += (metrics.quarantined_agents if quarantined_agents is None else quarantined_agents) * 25
         
         # Determine level
         if score >= 100:

@@ -3891,6 +3891,54 @@ def _soc_save() -> None:
         logger.error(f"SOC state could not be saved: {exc}")
 
 
+_SOC_SAVE = {"running": False, "again": False}
+
+
+async def _soc_save_in_background() -> None:
+    """Save away from the event loop. A burst of blocks becomes a few saves, not one each."""
+    if _SOC_SAVE["running"]:
+        _SOC_SAVE["again"] = True
+        return
+    _SOC_SAVE["running"] = True
+    try:
+        while True:
+            _SOC_SAVE["again"] = False
+            center = _soc()
+            changes = center.take_changes()
+            try:
+                await asyncio.to_thread(center.write_changes, changes)
+            except BaseException:
+                center.put_back(changes)
+                raise
+            if not _SOC_SAVE["again"]:
+                return
+    finally:
+        _SOC_SAVE["running"] = False
+
+
+async def _block_to_soc(agent_id: str, tool_name: str, session_id: Optional[str], organization_id: str,
+                        risk_score: float, violations: List[str], refused: bool) -> None:
+    """Tell the SOC about a blocked tool call, after the verdict has gone out. Whatever happens here, the verdict stands.
+
+    refused: the agent was stopped, or the tool isn't on its list. One of those is no emergency; three are.
+    The call's arguments stay out: they can hold secrets.
+    """
+    try:
+        from core.soc.soc_command_center import EventSeverity, SecurityEvent
+        severity = EventSeverity.MEDIUM
+        if not refused and risk_score >= 70:
+            severity = EventSeverity.CRITICAL if risk_score >= 90 else EventSeverity.HIGH
+        await _soc().process_event(SecurityEvent(
+            organization_id=organization_id, agent_id=agent_id,
+            agent_name=(_agent_record_by_id(agent_id) or {}).get("name") or agent_id,
+            event_type="tool_call_refused" if refused else "tool_call_blocked", severity=severity, tool_name=tool_name or "", decision="block",
+            risk_score=risk_score, violations=[str(v)[:300] for v in violations[:5]], session_id=session_id or "",
+        ))
+        await _soc_save_in_background()
+    except Exception as exc:
+        logger.error(f"A blocked call did not reach the SOC: {type(exc).__name__}: {exc}")
+
+
 def _is_soc_path(path: str) -> bool:
     return path.startswith("/api/v1/soc/") and not path.startswith("/api/v1/soc/agents")
 
@@ -4529,36 +4577,50 @@ async def release_agent(
 # Metrics & Dashboard
 # -----------------------------------------------------------------------------
 
+def _agents_by_status(organization_id: str) -> Dict[str, int]:
+    counts: Dict[str, int] = {}
+    for record in AGENT_STORE.values():
+        if record.get("organization_id") == organization_id:
+            status = str(record.get("status") or "healthy").lower()
+            counts[status] = counts.get(status, 0) + 1
+    return counts
+
+
 @app.get("/api/v1/soc/metrics", response_model=SOCMetricsResponse, tags=["SOC"])
 async def get_soc_metrics(
-    period: str = Query(default="24h", description="Time period: 1h, 24h, 7d, 30d"),
+    period: Literal["1h", "24h", "7d", "30d"] = Query(default="24h", description="Time period: 1h, 24h, 7d, 30d"),
     user: Dict = Depends(get_current_user)
 ):
     """
-    Get SOC dashboard metrics
+    SOC figures for the caller's organization.
+
+    Events are the ones reported to /api/v1/soc/events, and the tool calls VerityFlux blocked. The threat level
+    looks at the last hour.
     """
-    # metrics = soc_service.get_metrics(organization_id=user["organization_id"], period=period)
-    # threat_level = soc_service.get_threat_level(user["organization_id"])
-    
+    org = _organization_id_from_user(user)
+    figures = _soc().get_metrics(organization_id=org, period=period).to_dict()
+    agents = _agents_by_status(org)
+    quarantined = agents.get("quarantined", 0)
+    total, healthy = sum(agents.values()), agents.get("healthy", 0)
     return SOCMetricsResponse(
         timestamp=datetime.now(UTC),
         period=period,
-        incidents={"total": 0, "open": 0, "by_priority": {}, "by_status": {}},
-        sla={"compliance_rate": 100.0, "avg_response_time_minutes": 0, "breaches": 0},
-        events={"total": 0, "blocked": 0, "allowed": 0},
-        alerts={"total": 0, "new": 0},
-        agents={"total": 0, "healthy": 0, "unhealthy": 0},
-        threat_level="green",
+        incidents=figures["incidents"],
+        sla=figures["sla"],
+        events=figures["events"],
+        alerts=figures["alerts"],
+        agents={"total": total, "healthy": healthy, "unhealthy": total - healthy - quarantined, "quarantined": quarantined},
+        threat_level=_soc().get_threat_level(org, quarantined_agents=quarantined),
     )
 
 
 @app.get("/api/v1/soc/threat-level", tags=["SOC"])
 async def get_threat_level(user: Dict = Depends(get_current_user)):
     """
-    Get current threat level
+    Threat level for the caller's organization: reported events and incidents of the last hour, and quarantined agents.
     """
-    # return {"threat_level": soc_service.get_threat_level(user["organization_id"])}
-    return {"threat_level": "green"}
+    org = _organization_id_from_user(user)
+    return {"threat_level": _soc().get_threat_level(org, quarantined_agents=_agents_by_status(org).get("quarantined", 0))}
 
 
 # =============================================================================
@@ -5612,12 +5674,18 @@ class InterceptToolCallRequest(BaseModel):
     sandbox_attested: bool = False
 
 @app.post("/api/v2/intercept/tool-call", tags=["Enterprise"])
-async def intercept_tool_call(req: InterceptToolCallRequest, user: Dict = Depends(get_current_user)):
+async def intercept_tool_call(req: InterceptToolCallRequest, background_tasks: BackgroundTasks,
+                              user: Dict = Depends(get_current_user)):
     """Intercept a tool call before execution."""
+    def tell_soc(risk_score: float, why: List[str], refused: bool = False) -> None:
+        background_tasks.add_task(_block_to_soc, req.agent_id, req.tool_name, req.session_id,
+                                  _organization_id_from_user(user), risk_score, why, refused)
+
     # Without a token the call is not rejected (valid=True keeps the protocol analyzer from treating it as a forged
     # identity), but it is unverified: identity confidence is penalized and the response says so.
     if _agent_stopped(req.agent_id, user):
         _refuse_stopped_agent("tool_call", req.agent_id, req.tool_name, req.session_id, user)
+        tell_soc(100.0, ["Agent is quarantined"], refused=True)
         return {
             "action": "block", "risk_score": 100.0, "reasoning": "Agent is quarantined",
             "violations": ["Agent is quarantined"], "schema_valid": True, "schema_errors": [], "identity_valid": False,
@@ -5625,6 +5693,7 @@ async def intercept_tool_call(req: InterceptToolCallRequest, user: Dict = Depend
     refusal = await _not_on_the_list(req.agent_id, req.tool_name, user)
     if refusal:
         _refuse_stopped_agent("tool_call", req.agent_id, req.tool_name, req.session_id, user, refusal, "tool_list")
+        tell_soc(100.0, [refusal], refused=True)
         return {
             "action": "block", "risk_score": 100.0, "reasoning": refusal,
             "violations": [refusal], "schema_valid": True, "schema_errors": [], "identity_valid": False,
@@ -5657,6 +5726,7 @@ async def intercept_tool_call(req: InterceptToolCallRequest, user: Dict = Depend
                 "tool_name": req.tool_name,
                 "reason": out["reasoning"],
             })
+            tell_soc(out["risk_score"], out["violations"])
             return out
 
     schema_validator = _get_schema_validator()
@@ -5765,6 +5835,8 @@ async def intercept_tool_call(req: InterceptToolCallRequest, user: Dict = Depend
         "containment_valid": containment.get("valid", True),
         "protocol_findings": protocol_result.get("finding_count", 0),
     })
+    if action == "block":
+        tell_soc(risk, violations or [reasoning])
     if action in {"block", "escalate"}:
         _emit_integration_event(
             event_type="ACTION_BLOCKED" if action == "block" else "THREAT_DETECTED",
@@ -6837,7 +6909,8 @@ async def observe_tool_result(req: ObserveToolResultRequest, user: Dict = Depend
 
 
 @app.post("/api/v2/evaluate", tags=["Enterprise"])
-async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_current_user)):
+async def evaluate_action(req: EvaluateActionRequest, background_tasks: BackgroundTasks,
+                          user: Dict = Depends(get_current_user)):
     """
     Unified agent action evaluation.
 
@@ -6845,6 +6918,10 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
     -> session drift tracker.  Returns a combined verdict with details from
     each module that ran.
     """
+    def tell_soc(risk_score: float, why: List[str], refused: bool = False) -> None:
+        background_tasks.add_task(_block_to_soc, req.agent_id, req.tool_name, req.session_id,
+                                  _organization_id_from_user(user), risk_score, why, refused)
+
     verdict = {
         "action": "allow",
         "risk_score": 0.0,
@@ -6855,12 +6932,14 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
     # 0. An agent someone quarantined gets nothing, whatever it asks for
     if _agent_stopped(req.agent_id, user):
         _refuse_stopped_agent("evaluate", req.agent_id, req.tool_name, req.session_id, user)
+        tell_soc(100.0, ["Agent is quarantined"], refused=True)
         verdict.update(action="block", risk_score=100.0, modules_run=["quarantine"],
                        details={"quarantine": {"reason": "Agent is quarantined"}}, reason="Agent is quarantined")
         return verdict
     refusal = await _not_on_the_list(req.agent_id, req.tool_name, user)
     if refusal:
         _refuse_stopped_agent("evaluate", req.agent_id, req.tool_name, req.session_id, user, refusal, "tool_list")
+        tell_soc(100.0, [refusal], refused=True)
         verdict.update(action="block", risk_score=100.0, modules_run=["tool_list"],
                        details={"tool_list": {"reason": refusal}}, reason=refusal)
         return verdict
@@ -7093,6 +7172,12 @@ async def evaluate_action(req: EvaluateActionRequest, user: Dict = Depends(get_c
         "violations": [],
         "reasoning": ",".join(verdict.get("modules_run", [])),
     })
+    if verdict.get("action") == "block":
+        parts = verdict["details"]
+        why = [v for part in ("tool_call", "containment") for v in (parts.get(part) or {}).get("violations") or []]
+        if parts.get("taint"):
+            why.insert(0, "Data from a sensitive read was on its way out")
+        tell_soc(float(verdict.get("risk_score") or 0.0), why or ["Blocked by " + ", ".join(verdict["modules_run"])])
 
     if ATTESTATION_ENABLED:
         att_payload = {
