@@ -53,6 +53,7 @@ services:
       ARTO_BIND_HOST: "0.0.0.0"  # inside the container; the port is published to this computer only
       VESTIGIA_API_KEY: "${VESTIGIA_API_KEY:?run ./scripts/init_env.sh first}"
       VERITYFLUX_JWT_SECRET: "${VERITYFLUX_JWT_SECRET:?run ./scripts/init_env.sh first}"  # signs console sign-ins
+      VESTIGIA_CLOSED_HOURS_UTC: "${VESTIGIA_CLOSED_HOURS_UTC:-}"
       VESTIGIA_LEDGER_STRICT: "true"  # no database: stop, don't start an empty record
       VESTIGIA_DB_DSN: "postgresql://arto:${ARTO_DB_PASSWORD}@postgres:5432/arto"
     ports:

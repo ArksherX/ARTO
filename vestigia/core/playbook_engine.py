@@ -62,7 +62,7 @@ class PlaybookExecutionStore:
                             payload.get("playbook_name"),
                             payload.get("actor_id"),
                             payload.get("trigger_reason"),
-                            payload.get("status", "executed"),
+                            payload.get("status", "steps_to_do"),
                             json.dumps(payload.get("details", {})),
                         ),
                     )
@@ -94,16 +94,15 @@ class PlaybookEngine:
         return matched
 
     def execute(self, playbook: Dict[str, Any], event: Dict[str, Any], risk_score: float) -> Dict[str, Any]:
+        """Record that this playbook applies, and tell the webhook. The steps are advice for a person, or for whatever
+        listens to the webhook: nothing here carries them out, so nothing may say they were done."""
         actions = playbook.get("steps", [])
-        results = []
-        for step in actions:
-            results.append({"step": step, "status": "completed"})
 
         payload = {
             "playbook_name": playbook.get("name"),
             "actor_id": event.get("actor_id"),
             "trigger_reason": playbook.get("description", ""),
-            "status": "executed",
+            "status": "steps_to_do",
             "details": {
                 "risk_score": risk_score,
                 "actions": actions,

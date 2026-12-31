@@ -31,3 +31,14 @@ def test_playbook_match_and_execute(tmp_path):
 
     stored = json.loads(execution_path.read_text())
     assert stored["executions"]
+
+
+def test_steps_nobody_carried_out_are_not_called_done(tmp_path):
+    exec_store = PlaybookExecutionStore(path=str(tmp_path / "executions.json"))
+    engine = PlaybookEngine(store=PlaybookStore(path=str(tmp_path / "none.yml")), execution_store=exec_store)
+    engine.webhook = None
+    engine.execute({"name": "p", "steps": ["revoke_tokens"]}, {"actor_id": "agent-1"}, risk_score=95)
+    saved = json.loads((tmp_path / "executions.json").read_text())["executions"][0]
+    assert saved["status"] == "steps_to_do"
+    assert saved["details"]["actions"] == ["revoke_tokens"]
+    assert "completed" not in json.dumps(saved) and "executed\"" not in json.dumps(saved)

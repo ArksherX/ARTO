@@ -1370,7 +1370,7 @@ def render_playbooks():
 
         payload = engine.execute(pb, event, risk_score)
         RiskHistoryStore().append(actor_id, event.get("event_id"), float(risk_score), ["playbook_execution"])
-        st.success("Playbook executed")
+        st.success("Recorded, and sent to the webhook if one is set. Nobody has carried out the steps yet.")
         st.json(payload)
 
 
