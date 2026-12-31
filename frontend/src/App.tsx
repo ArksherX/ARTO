@@ -9,6 +9,7 @@ import VestigiaStatistics from "./pages/VestigiaStatistics";
 import VestigiaAudit from "./pages/VestigiaAudit";
 import VestigiaPlaybooks from "./pages/VestigiaPlaybooks";
 import VerityFluxSOC from "./pages/VerityFluxSOC";
+import VerityFluxIncidents from "./pages/VerityFluxIncidents";
 import TesseraRegistry from "./pages/TesseraRegistry";
 import VerityFlux from "./pages/VerityFlux";
 import VerityFluxRuntime from "./pages/VerityFluxRuntime";
@@ -67,7 +68,7 @@ export default function App() {
           <Route path="soc" element={<VerityFluxSOC />} />
           <Route path="scans" element={<Placeholder title="Scanning & Assessment" endpoint="POST+GET /api/v1/scans · /scans/{id}/findings · /skills/assess" note="Action tool." />} />
           <Route path="agents" element={<VerityFluxAgents />} />
-          <Route path="incidents" element={<Placeholder title="Incident Management" endpoint="/api/v1/soc/incidents · acknowledge/assign/resolve" />} />
+          <Route path="incidents" element={<VerityFluxIncidents />} />
           <Route path="vulns" element={<Placeholder title="Vulnerabilities" endpoint="/api/v1/vulnerabilities · /owasp/llm · /owasp/agentic" />} />
           <Route path="policy" element={<Placeholder title="Enforcement Policy" endpoint="GET/POST /api/v1/policy · /policy/reload" note="Action tool." />} />
           <Route path="aibom" element={<Placeholder title="AIBOM" endpoint="/api/v2/aibom · register · verify" />} />

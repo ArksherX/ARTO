@@ -55,6 +55,10 @@ class IncidentStatus(Enum):
     FALSE_POSITIVE = "false_positive"
 
 
+# Nobody has to do anything more. What happens after this is a new incident.
+FINISHED = (IncidentStatus.RESOLVED, IncidentStatus.CLOSED, IncidentStatus.FALSE_POSITIVE)
+
+
 class IncidentPriority(Enum):
     """Incident priority levels with SLA"""
     P1_CRITICAL = "p1_critical"    # Response: 15 min, Resolve: 4 hours
@@ -361,7 +365,7 @@ class Incident:
                 self.sla_response_breached = True
         
         # Resolution SLA (if not resolved yet)
-        if self.resolution_due_at and self.status not in [IncidentStatus.RESOLVED, IncidentStatus.CLOSED]:
+        if self.resolution_due_at and self.status not in FINISHED:
             if now > self.resolution_due_at:
                 self.sla_resolution_breached = True
         
@@ -705,7 +709,9 @@ class AlertCorrelationEngine:
 
     def _generate_alert_title(self, event: SecurityEvent) -> str:
         """Generate alert title from event"""
-        return f"{event.severity.value.upper()}: {event.event_type} on {event.agent_name or event.agent_id}"
+        plain = {"tool_call_blocked": "Tool call blocked", "tool_call_refused": "Tool calls refused"}
+        what = plain.get(event.event_type, event.event_type)
+        return f"{event.severity.value.upper()}: {what} on {event.agent_name or event.agent_id}"
     
     def _generate_alert_description(self, event: SecurityEvent) -> str:
         """Generate alert description from event"""
@@ -967,9 +973,9 @@ class IncidentManager:
         incident.status = new_status
         
         # Update timestamps based on status
-        if new_status == IncidentStatus.ACKNOWLEDGED and not incident.acknowledged_at:
-            incident.acknowledged_at = datetime.utcnow()
-        elif new_status == IncidentStatus.CONTAINED:
+        if new_status != IncidentStatus.OPEN and not incident.acknowledged_at:
+            incident.acknowledged_at = datetime.utcnow()  # whoever moves it on has seen it
+        if new_status == IncidentStatus.CONTAINED:
             incident.contained_at = datetime.utcnow()
         elif new_status in [IncidentStatus.RESOLVED, IncidentStatus.FALSE_POSITIVE]:
             incident.resolved_at = datetime.utcnow()
@@ -1035,7 +1041,7 @@ class IncidentManager:
         breached = []
         
         for incident in self._incidents.values():
-            if incident.status in [IncidentStatus.RESOLVED, IncidentStatus.CLOSED]:
+            if incident.status in FINISHED:
                 continue
             
             response_breached, resolution_breached = incident.check_sla_breach()
@@ -1524,7 +1530,7 @@ class SOCCommandCenter:
                     logger.error(f"Alert handler error: {e}")
             
             incident = self.incident_manager.get_incident(alert.incident_id) if alert.incident_id else None
-            if incident and incident.status not in (IncidentStatus.RESOLVED, IncidentStatus.CLOSED):
+            if incident and incident.status not in FINISHED:
                 worse = {EventSeverity.CRITICAL: IncidentPriority.P1_CRITICAL, EventSeverity.HIGH: IncidentPriority.P2_HIGH}
                 if event.severity in worse:
                     incident.raise_priority(worse[event.severity], alert.title)
@@ -1568,7 +1574,7 @@ class SOCCommandCenter:
         """Determine if alert should trigger incident creation"""
         # One incident per alert, until someone has closed it and the trouble goes on.
         current = self.incident_manager.get_incident(alert.incident_id) if alert.incident_id else None
-        if current and current.status not in (IncidentStatus.RESOLVED, IncidentStatus.CLOSED):
+        if current and current.status not in FINISHED:
             return False
         # Create incident for high/critical severity
         if alert.severity in [EventSeverity.CRITICAL, EventSeverity.HIGH]:

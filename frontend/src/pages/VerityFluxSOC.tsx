@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { Card, Kpi, PageHeader, SourceTag } from "../components/ui";
 import { LoadingLine, NotConnected } from "../components/states";
 import { useSoc } from "../data/soc.live";
@@ -44,6 +45,7 @@ export default function VerityFluxSOC() {
               Threat level <b style={{ color: tone }}>{m.threat}</b>. It looks at the last hour of events and incidents, and at
               quarantined agents. Events are the tool calls VerityFlux blocked, and what your own tools report. Calls
               it allowed are in the Vestigia record, not here.
+              {" "}<Link to="/verityflux/incidents" className="font-semibold text-acc-300 hover:underline">See the incidents</Link>
             </p>
           </Card>
         </>
