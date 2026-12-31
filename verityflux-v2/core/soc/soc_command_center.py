@@ -315,8 +315,9 @@ class Incident:
         # Set SLA deadlines based on priority
         if self.priority in SLA_CONFIG:
             sla = SLA_CONFIG[self.priority]
-            self.response_due_at = self.created_at + timedelta(minutes=sla["response_time_minutes"])
-            self.resolution_due_at = self.created_at + timedelta(hours=sla["resolution_time_hours"])
+            # Kept when an incident is read back: its priority, and so its deadlines, may have been raised since.
+            self.response_due_at = self.response_due_at or self.created_at + timedelta(minutes=sla["response_time_minutes"])
+            self.resolution_due_at = self.resolution_due_at or self.created_at + timedelta(hours=sla["resolution_time_hours"])
     
     def add_timeline_event(self, event_type: str, description: str, user: str = "system"):
         """Add event to incident timeline"""
@@ -338,6 +339,18 @@ class Incident:
             "is_internal": is_internal,
         })
     
+    def raise_priority(self, priority: IncidentPriority, why: str) -> None:
+        """Something worse happened in the same incident: raise its priority and bring its deadlines forward."""
+        order = [p.value for p in IncidentPriority]
+        if order.index(priority.value) >= order.index(self.priority.value):
+            return
+        self.priority = priority
+        now, sla = datetime.utcnow(), SLA_CONFIG[priority]
+        response, resolution = now + timedelta(minutes=sla["response_time_minutes"]), now + timedelta(hours=sla["resolution_time_hours"])
+        self.response_due_at = min(self.response_due_at or response, response)
+        self.resolution_due_at = min(self.resolution_due_at or resolution, resolution)
+        self.add_timeline_event("priority_raised", f"Priority raised to {priority.value}: {why}")
+
     def check_sla_breach(self) -> Tuple[bool, bool]:
         """Check if SLA is breached. Returns (response_breached, resolution_breached)"""
         now = datetime.utcnow()
@@ -649,6 +662,8 @@ class AlertCorrelationEngine:
             for agent in [a for a, seen in agents.items() if now - seen > window]:
                 del agents[agent]
             widespread = widespread or (rule["severity_escalation"] and len(agents) >= rule["threshold"])
+        # A refused call is the rules at work, often a tool nobody listed. Only its own repeats count.
+        refused = event.event_type == "tool_call_refused"
 
         rule = self._correlation_rules[0]
         key = self._rule_key(rule, event)
@@ -657,7 +672,12 @@ class AlertCorrelationEngine:
             alert.event_ids = (alert.event_ids + [event.id])[-self.MAX_EVENT_IDS:]
             alert.event_count += 1
             alert.last_seen = now
-            if alert.event_count >= rule["threshold"]:
+            order = list(EventSeverity)
+            if order.index(event.severity) < order.index(alert.severity):
+                # Something worse than this alert was about so far: say so.
+                self._set_severity(alert, event.severity)
+                alert.description = self._generate_alert_description(event)
+            elif alert.event_count >= rule["threshold"] and not (refused and alert.severity == EventSeverity.HIGH):
                 alert = self._escalate_severity(alert)
             return alert
 
@@ -670,7 +690,7 @@ class AlertCorrelationEngine:
             event_ids=[event.id],
             correlation_key=self.generate_correlation_key(event, rule["fields"]),
         )
-        if widespread:
+        if widespread and not refused:
             self._escalate_severity(alert)
         self._active_alerts[key] = alert
         return alert
@@ -716,9 +736,17 @@ class AlertCorrelationEngine:
         
         current_idx = severity_order.index(alert.severity)
         if current_idx < len(severity_order) - 1:
-            alert.severity = severity_order[current_idx + 1]
+            self._set_severity(alert, severity_order[current_idx + 1])
         
         return alert
+
+    @staticmethod
+    def _set_severity(alert: Alert, severity: EventSeverity) -> None:
+        """Change the severity, and the word for it at the start of the title."""
+        old = f"{alert.severity.value.upper()}: "
+        if alert.title.startswith(old):
+            alert.title = f"{severity.value.upper()}: {alert.title[len(old):]}"
+        alert.severity = severity
     
     def cleanup_expired_alerts(self):
         """Remove expired alerts from active tracking"""
@@ -1495,6 +1523,14 @@ class SOCCommandCenter:
                 except Exception as e:
                     logger.error(f"Alert handler error: {e}")
             
+            incident = self.incident_manager.get_incident(alert.incident_id) if alert.incident_id else None
+            if incident and incident.status not in (IncidentStatus.RESOLVED, IncidentStatus.CLOSED):
+                worse = {EventSeverity.CRITICAL: IncidentPriority.P1_CRITICAL, EventSeverity.HIGH: IncidentPriority.P2_HIGH}
+                if event.severity in worse:
+                    incident.raise_priority(worse[event.severity], alert.title)
+                    if incident.title.partition(": ")[2] == alert.title.partition(": ")[2]:
+                        incident.title = alert.title  # the same words, with the new severity
+
             # Check if should create incident
             if self._should_create_incident(alert):
                 incident = self.incident_manager.create_incident_from_alert(alert)

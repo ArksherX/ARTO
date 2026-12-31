@@ -3931,7 +3931,7 @@ async def _block_to_soc(agent_id: str, tool_name: str, session_id: Optional[str]
         await _soc().process_event(SecurityEvent(
             organization_id=organization_id, agent_id=agent_id,
             agent_name=(_agent_record_by_id(agent_id) or {}).get("name") or agent_id,
-            event_type="tool_call_blocked", severity=severity, tool_name=tool_name or "", decision="block",
+            event_type="tool_call_refused" if refused else "tool_call_blocked", severity=severity, tool_name=tool_name or "", decision="block",
             risk_score=risk_score, violations=[str(v)[:300] for v in violations[:5]], session_id=session_id or "",
         ))
         await _soc_save_in_background()

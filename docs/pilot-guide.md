@@ -16,7 +16,7 @@ You need Python 3.11 or newer and a Linux machine that isn't used for anything i
 
 1. [Install and launch](../README.md#clone-and-install). The first launch creates your keys in `.env`.
 2. Add yourself to the console: `./scripts/users.sh add --role admin --email you@example.com`, then sign in at http://127.0.0.1:5173.
-3. Check it: `venv/bin/python scripts/check_setup.py`. It attacks and stops a sample agent, then reads the record. Don't connect an agent of your own until every line says `ok`.
+3. Check it: `venv/bin/python scripts/check_setup.py`. It attacks and stops a sample agent, then reads the record. Don't connect an agent of your own until every line says `ok`. The attack leaves an incident about `arto-check-` and a number in the console: that's the check, not a problem.
 4. [Connect one agent](connect-your-agent.md). Start with one that only reads.
 5. Make a backup before you rely on it: `./scripts/backup.sh`. [Upgrade and backup](upgrade-and-backup.md) says how to put it back.
 
@@ -26,10 +26,13 @@ You need Python 3.11 or newer and a Linux machine that isn't used for anything i
 |---|---|
 | Ask the agent for something ordinary | It works, and the call is in Vestigia |
 | Have it use a wrapped tool that isn't on its list | Refused, with the reason in Vestigia |
+| Have it try that tool twice more within the hour | One incident in the console, under **VerityFlux, SOC Command** |
 | Have it read a file holding a made-up password, then email it | VerityFlux refuses the email |
 | Mark a tool as needing approval and use it | The call waits for a person |
 | Stop the agent, then ask for something ordinary | Refused, and its token no longer works |
 | Read that session in Vestigia | What it tried, what was refused, and when |
+
+**An incident isn't always an attack.** If an agent needs a tool you forgot to list, it is refused each time, and the third refusal within an hour opens an incident. Read the reason first. If the agent should have the tool, add it to its list in **Tessera, Agent Registry**.
 
 Then try to break it. Things ARTO missed are the most useful result a pilot can give us.
 

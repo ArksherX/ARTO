@@ -115,8 +115,8 @@ def test_many_blocks_at_once_are_all_kept(api):
     assert next(iter(fresh._alerts.values())).event_count == 40
 
 
-def event(org="a", agent="x", severity="medium"):
-    return SecurityEvent(organization_id=org, agent_id=agent, agent_name=agent, event_type="tool_call_blocked",
+def event(org="a", agent="x", severity="medium", kind="tool_call_blocked"):
+    return SecurityEvent(organization_id=org, agent_id=agent, agent_name=agent, event_type=kind,
                          decision="block", severity=EventSeverity(severity))
 
 
@@ -140,3 +140,42 @@ async def test_a_new_incident_only_after_the_last_one_was_closed():
     await soc.process_event(event(severity="critical"))
     await soc.process_event(event(severity="critical"))
     assert len(incidents) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["tool_call_refused", "tool_call_blocked"])
+async def test_an_attack_after_something_harmless_opens_an_incident_at_once(first):
+    soc = SOCCommandCenter()
+    await soc.process_event(event(kind=first))
+    assert not soc.incident_manager._incidents
+    alert = await soc.process_event(event(severity="critical"))
+    assert alert.severity == EventSeverity.CRITICAL and alert.title.startswith("CRITICAL: ")
+    assert [i.priority.value for i in soc.incident_manager._incidents.values()] == ["p1_critical"]
+
+
+@pytest.mark.asyncio
+async def test_an_open_incident_is_raised_when_it_gets_worse():
+    soc = SOCCommandCenter()
+    await soc.process_event(event(severity="high"))
+    incident = next(iter(soc.incident_manager._incidents.values()))
+    due = incident.response_due_at
+    await soc.process_event(event(severity="critical"))
+    assert len(soc.incident_manager._incidents) == 1
+    assert incident.priority.value == "p1_critical" and incident.response_due_at < due
+    assert incident.title.startswith("CRITICAL: ")
+    read_back = SOCCommandCenter()
+    read_back.restore(soc.snapshot())
+    copy = next(iter(read_back.incident_manager._incidents.values()))
+    assert copy.priority == incident.priority and copy.response_due_at == incident.response_due_at
+
+
+@pytest.mark.asyncio
+async def test_a_tool_nobody_listed_stays_a_small_matter():
+    soc = SOCCommandCenter()
+    for agent in ("x", "y", "z", "z"):  # several agents, never three times the same one
+        await soc.process_event(event(agent=agent, kind="tool_call_refused"))
+    assert not soc.incident_manager._incidents
+    for _ in range(30):
+        alert = await soc.process_event(event(agent="z", kind="tool_call_refused"))
+    assert alert.severity == EventSeverity.HIGH and alert.title.startswith("HIGH: ")
+    assert [i.priority.value for i in soc.incident_manager._incidents.values()] == ["p2_high"]
