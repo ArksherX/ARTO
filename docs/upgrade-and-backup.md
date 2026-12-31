@@ -56,7 +56,7 @@ The console always asks for a sign-in. Add yourself, then anyone else who needs 
 ./scripts/users.sh add --role admin --email you@example.com
 ```
 
-It asks for a password of at least 12 characters. An admin can change things; without `--role admin` a person can look, but not register, change or stop an agent in Tessera, nor add to the record in Vestigia. In VerityFlux they can still decide approvals and change approval rules, so only add people you trust with that. `./scripts/users.sh list` shows everyone, `disable --email` shuts one out within 30 minutes, and `mfa-enroll --email` adds a code from an authenticator app.
+It asks for a password of at least 12 characters. An admin can change things; without `--role admin` a person can look, but not register, change or stop an agent in Tessera, nor add to the record in Vestigia. In VerityFlux they can still decide approvals, handle alerts and incidents, and quarantine or release an agent, so only add people you trust with that. `./scripts/users.sh list` shows everyone, `disable --email` shuts one out within 30 minutes, and `mfa-enroll --email` adds a code from an authenticator app.
 
 If people sign in through your organization (`OIDC_ISSUER`), they come in without admin rights. Name the admins in `.env`: `OIDC_ADMIN_EMAILS=you@example.com,them@example.com`. The button for it needs the `VITE_OIDC_` settings in `frontend/.env.local`, so for now it is only there when you start ARTO with `./launch_suite.sh`, not with Docker.
 
