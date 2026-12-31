@@ -10,6 +10,8 @@ on:
       - "pytest.ini"
       - "tests/**"
       - "launch_suite.sh"
+      - "scripts/**"
+      - "frontend/**"
       - "requirements.txt"
       - "quickstart/**"
       - "verityflux-v2/requirements.txt"
@@ -197,13 +199,14 @@ jobs:
       VERITYFLUX_API_KEY: "ci-verityflux-key"
       VERITYFLUX_MCP_TOOL_SECRET: "ci-verityflux-mcp-tool-secret"
       VERITYFLUX_MANIFEST_KEY: "ci-verityflux-manifest-key"
+      VERITYFLUX_JWT_SECRET: "ci-only-sign-in-secret-of-32-bytes-or-more"
       ARTO_DB_PASSWORD: "ci-only"
       ARTO_DATA_LAYOUT: "2"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Start suite (API-only)
+      - name: Start suite (APIs and console)
         env:
           VERITYFLUX_API_KEY: "ci-verityflux-key"
         run: |
@@ -222,6 +225,9 @@ jobs:
           done
           echo "Services not ready"; docker compose -f docker-compose.suite.yml ps -a
           docker compose -f docker-compose.suite.yml logs --tail 40 tessera-api vestigia-api verityflux-api; exit 1
+
+      - name: The console asks for a sign-in, and only an admin changes things
+        run: python tests/console_sign_in_check.py
 
       - name: Run integration smoke test
         env:

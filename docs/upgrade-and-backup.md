@@ -48,15 +48,18 @@ A backup from Docker goes back into Docker, and one from `./launch_suite.sh` goe
 
 To check that a backup is whole without touching anything: `./scripts/restore.sh --check FILE`.
 
-## Sign-in for the local console
+## Who can sign in
 
-The local console is open to anyone using this computer. To make it ask for a sign-in:
+The console always asks for a sign-in. Add yourself, then anyone else who needs it:
 
 ```bash
-echo "VERITYFLUX_JWT_SECRET=$(openssl rand -hex 32)" >> .env
-echo "VITE_REQUIRE_LOGIN=true" >> frontend/.env.local
-venv/bin/python verityflux-v2/manage_users.py add --email you@example.com --org default --role admin
-./stop_suite.sh; ./launch_suite.sh
+./scripts/users.sh add --role admin --email you@example.com
 ```
 
-Add a code from an authenticator app with `manage_users.py mfa-enroll --email you@example.com`. The older dashboards on ports 8501 to 8503 are separate, and have no sign-in of this kind.
+It asks for a password of at least 12 characters. An admin can change things; without `--role admin` a person can look, but not register, change or stop an agent in Tessera, nor add to the record in Vestigia. In VerityFlux they can still decide approvals and change approval rules, so only add people you trust with that. `./scripts/users.sh list` shows everyone, `disable --email` shuts one out within 30 minutes, and `mfa-enroll --email` adds a code from an authenticator app.
+
+If people sign in through your organization (`OIDC_ISSUER`), they come in without admin rights. Name the admins in `.env`: `OIDC_ADMIN_EMAILS=you@example.com,them@example.com`. The button for it needs the `VITE_OIDC_` settings in `frontend/.env.local`, so for now it is only there when you start ARTO with `./launch_suite.sh`, not with Docker.
+
+**Coming from a version where the console opened without a sign-in?** Nobody has an account yet, so run the command above once after upgrading.
+
+The older dashboards on ports 8501 to 8503 have no sign-in: whoever opens one acts with the suite's own keys. They no longer start by themselves. If you still need one, use `SUITE_OLD_DASHBOARDS=true ./launch_suite.sh`, or `--profile ui` with Docker, and only on a computer nobody else uses.

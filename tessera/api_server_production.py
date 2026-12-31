@@ -109,8 +109,8 @@ app.add_middleware(
 )
 
 
-def _valid_session_jwt(token: str) -> bool:
-    """True if token is a valid ARTO session JWT (HS256, shared secret).
+def _session_role(token: str) -> str:
+    """The role in a valid ARTO session JWT (HS256, shared secret), or "".
 
     Accepts the same JWT that VerityFlux signs, so the React console's
     single login works across all three services. Additive: existing
@@ -118,13 +118,13 @@ def _valid_session_jwt(token: str) -> bool:
     """
     secret = os.getenv("ARTO_SESSION_JWT_SECRET") or os.getenv("VERITYFLUX_JWT_SECRET", "")
     if not secret or not token or token.count(".") != 2:
-        return False
+        return ""
     try:
         import jwt as _jwt
-        _jwt.decode(token, secret, algorithms=["HS256"], options={"verify_aud": False})
-        return True
+        claims = _jwt.decode(token, secret, algorithms=["HS256"], options={"verify_aud": False, "require": ["exp"]})
     except Exception:
-        return False
+        return ""
+    return "" if claims.get("token_use") == "refresh" else str(claims.get("role") or "")
 
 
 class SSOMiddleware(BaseHTTPMiddleware):
@@ -166,7 +166,7 @@ class SSOMiddleware(BaseHTTPMiddleware):
         auth_header = request.headers.get("Authorization", "")
         if auth_header.startswith("Bearer "):
             token = auth_header[7:].strip()
-            if _valid_session_jwt(token):
+            if _session_role(token) in self.admin_roles:
                 return await call_next(request)
 
         try:

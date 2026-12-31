@@ -27,7 +27,7 @@ if [[ -n "$DB" ]]; then
         ./scripts/restore.sh --replace "$BACKUP"
         echo "The old database is still in Docker volume $VOLUME."
     fi
-    docker compose -f docker-compose.suite.yml up -d
+    docker compose -f docker-compose.suite.yml up -d --build
     WAIT=120
 else
     ./stop_suite.sh >/dev/null 2>&1 || true
@@ -47,3 +47,4 @@ for _ in $(seq 1 "$WAIT"); do
 done
 python3 scripts/check_setup.py --record || { echo "Something is missing. The backup from before is $BACKUP." >&2; exit 1; }
 echo "Upgraded. The backup from before is $BACKUP."
+./scripts/users.sh hint

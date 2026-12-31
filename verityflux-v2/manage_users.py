@@ -2,7 +2,7 @@
 """
 Provision VerityFlux login users.
 
-    python manage_users.py add --email a@b.com --org acme [--role admin|analyst]
+    python manage_users.py add --email a@b.com [--role admin|analyst] [--org acme]
     python manage_users.py list
     python manage_users.py disable --email a@b.com
     python manage_users.py enable  --email a@b.com
@@ -51,7 +51,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
     add = sub.add_parser("add")
     add.add_argument("--email", required=True)
-    add.add_argument("--org", required=True)
+    add.add_argument("--org", default="default")
     add.add_argument("--role", default="analyst", choices=user_store.ROLES)
     sub.add_parser("list")
     for name in ("disable", "enable"):

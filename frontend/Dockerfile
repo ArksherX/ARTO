@@ -3,7 +3,8 @@
 #   docker build -f frontend/Dockerfile -t arto-console .
 FROM node:22-alpine AS build
 WORKDIR /app
-RUN corepack enable
+# Pinned: pnpm 11 stops this install, because it wants a say in esbuild's setup script.
+RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
 # deps first for layer caching
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
@@ -21,5 +22,6 @@ COPY frontend/nginx.conf.template /etc/nginx/templates/default.conf.template
 ENV TESSERA_UPSTREAM=http://tessera:8001 \
     VESTIGIA_UPSTREAM=http://vestigia:8002 \
     VERITYFLUX_UPSTREAM=http://verityflux:8003 \
-    NGINX_ENVSUBST_FILTER="TESSERA_UPSTREAM|VESTIGIA_UPSTREAM|VERITYFLUX_UPSTREAM"
+    NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
+    NGINX_ENVSUBST_FILTER="TESSERA_UPSTREAM|VESTIGIA_UPSTREAM|VERITYFLUX_UPSTREAM|NGINX_LOCAL_RESOLVERS"
 EXPOSE 80

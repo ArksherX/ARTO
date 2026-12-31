@@ -8,8 +8,8 @@ strict production mode. The practical effect was that no token carried real
 identity or tenant claims, and refresh accepted absolutely anything.
 
 These tests cover both modes:
-  - No VERITYFLUX_JWT_SECRET configured -> historical placeholder behaviour
-    is preserved (so existing dev/local workflows are unchanged).
+  - No VERITYFLUX_JWT_SECRET configured -> nobody can sign in. Only with
+    VERITYFLUX_DEV_AUTH=true, for tests, is a placeholder returned.
   - Secret configured -> a genuine signed JWT is minted, verified, and
     refresh enforces the signature.
 
@@ -79,8 +79,57 @@ def _login(client):
     return resp.json()
 
 
-def test_placeholder_token_preserved_without_secret(client, unsigned_mode):
-    """Without a configured secret, behaviour is unchanged from before."""
+def test_without_a_signing_key_nobody_signs_in(client, unsigned_mode, monkeypatch):
+    monkeypatch.delenv("VERITYFLUX_DEV_AUTH", raising=False)
+    assert client.post("/api/v1/auth/login", json={"email": EMAIL, "password": PASSWORD}).status_code == 503
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": "anything"}).status_code == 503
+
+
+def test_a_refresh_token_is_not_a_sign_in_and_the_other_way_round(client, signed_mode, monkeypatch):
+    monkeypatch.delenv("VERITYFLUX_DEV_AUTH", raising=False)
+    body = _login(client)
+    assert client.get("/api/v1/auth/api-keys", headers={"Authorization": f"Bearer {body['refresh_token']}"}).status_code == 401
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": body["access_token"]}).status_code == 401
+
+
+def test_a_disabled_user_cannot_renew_a_sign_in(client, signed_mode):
+    from core.user_store import set_disabled
+
+    body = _login(client)
+    set_disabled(_user_store(), EMAIL, True)
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": body["refresh_token"]}).status_code == 401
+
+
+@pytest.mark.parametrize("claims,role", [
+    ({"email": "Boss@acme.io", "email_verified": True}, "admin"),
+    ({"email": "boss@acme.io", "email_verified": False}, "analyst"),
+    ({"email": "boss@acme.io"}, "analyst"),
+    ({"email": "someone@acme.io", "email_verified": True}, "analyst"),
+    ({"sub": "auth0|1"}, "analyst"),
+])
+def test_company_sign_in_makes_an_admin_only_of_named_people(client, signed_mode, monkeypatch, claims, role):
+    import io
+    import json
+    from api.v2 import main
+
+    for name in ("ISSUER", "CLIENT_ID", "CLIENT_SECRET"):
+        monkeypatch.setenv(f"OIDC_{name}", "login.example.com")
+    monkeypatch.setenv("OIDC_ADMIN_EMAILS", "boss@acme.io, other@acme.io")
+    monkeypatch.setattr(main.urllib_request, "urlopen", lambda *a, **k: io.BytesIO(json.dumps({"id_token": "t"}).encode()))
+    monkeypatch.setattr(main.jwt, "PyJWKClient", lambda url: type("K", (), {"get_signing_key_from_jwt": lambda s, t: type("S", (), {"key": "k"})})())
+    real = main.jwt.decode
+    monkeypatch.setattr(main.jwt, "decode", lambda token, *a, **k: claims if token == "t" else real(token, *a, **k))
+    body = client.post("/api/v1/auth/oidc/exchange", json={"code": "c", "redirect_uri": "r"})
+    assert body.status_code == 200, body.text
+    assert body.json()["role"] == role
+    # Taken off the list: the next renewal is no longer an admin's.
+    monkeypatch.setenv("OIDC_ADMIN_EMAILS", "")
+    renewed = client.post("/api/v1/auth/refresh", json={"refresh_token": body.json()["refresh_token"]})
+    assert renewed.json()["role"] == "analyst"
+
+
+def test_placeholder_token_only_with_dev_auth(client, unsigned_mode, monkeypatch):
+    monkeypatch.setenv("VERITYFLUX_DEV_AUTH", "true")
     body = _login(client)
     assert body["access_token"] == "eyJ..."
     assert body["refresh_token"] == "eyJ..."

@@ -619,36 +619,51 @@ def _is_admin_key(provided: str) -> bool:
     return bool(ADMIN_KEY) and hmac.compare_digest(provided.encode(), ADMIN_KEY.encode())
 
 
-def _valid_session_jwt(token: str) -> bool:
-    """True if token is a valid ARTO session JWT (HS256, shared secret) — lets a
-    signed-in user's token authorize Tessera's protected endpoints alongside the
-    admin key. Additive; the admin-key path is unchanged."""
+def _session_role(token: str) -> str:
+    """The role of the person signed in with this token, or "" when it isn't a valid sign-in.
+
+    A signed-in admin can do what the admin key can. Anyone else can only look."""
     secret = os.getenv("ARTO_SESSION_JWT_SECRET") or os.getenv("VERITYFLUX_JWT_SECRET", "")
     if not secret or not token or token.count(".") != 2:
-        return False
+        return ""
     try:
         import jwt as _jwt
-        _jwt.decode(token, secret, algorithms=["HS256"], options={"verify_aud": False})
-        return True
+        claims = _jwt.decode(token, secret, algorithms=["HS256"], options={"verify_aud": False, "require": ["exp"]})
     except Exception:
-        return False
+        return ""
+    if claims.get("token_use") == "refresh":  # only good for getting a new sign-in
+        return ""
+    return str(claims.get("role") or "unknown")
 
 
 def verify_admin(authorization: Optional[str] = Header(None)):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "Missing authorization")
     provided = authorization.removeprefix("Bearer ")
-    if not (_is_admin_key(provided) or _valid_session_jwt(provided)):
+    if _is_admin_key(provided):
+        return True
+    role = _session_role(provided)
+    if role and role != "admin":
+        raise HTTPException(403, "Only an admin can do this")
+    if not role:
         raise HTTPException(403, "Invalid admin key")
     return True
 
 
-def _require_agent_or_admin(authorization: Optional[str], agent_id: str) -> None:
-    """Admin credential, or a valid, unrevoked Tessera token issued to this agent."""
+def _require_viewer(authorization: Optional[str]) -> None:
+    """Looking is open to anyone signed in; changing anything needs verify_admin."""
+    if authorization and _session_role(authorization.removeprefix("Bearer ")):
+        return
+    verify_admin(authorization)
+
+
+def _require_agent_or_admin(authorization: Optional[str], agent_id: str, viewer: bool = False) -> None:
+    """Admin credential, or a valid, unrevoked Tessera token issued to this agent. viewer: any signed-in person too."""
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "Missing authorization")
     provided = authorization.removeprefix("Bearer ")
-    if _is_admin_key(provided) or _valid_session_jwt(provided):
+    role = _session_role(provided)
+    if _is_admin_key(provided) or role == "admin" or (viewer and role):
         return
     payload = token_gen.validate_token(provided)
     if payload and payload.get("sub") == agent_id and not revocation.is_revoked(payload.get("jti", "")):
@@ -664,7 +679,7 @@ def _is_admin(authorization: Optional[str]) -> bool:
     if not authorization or not authorization.startswith("Bearer "):
         return False
     provided = authorization.removeprefix("Bearer ")
-    return _is_admin_key(provided) or _valid_session_jwt(provided)
+    return _is_admin_key(provided) or _session_role(provided) == "admin"
 
 
 def _require_register_auth(authorization: Optional[str]) -> None:
@@ -765,7 +780,7 @@ def health():
 @app.get("/agents/list")
 def list_agents(tenant_id: Optional[str] = None, authorization: Optional[str] = Header(None)):
     """List all agents with full identity records (admin)."""
-    verify_admin(authorization)
+    _require_viewer(authorization)
     try:
         _require_tenant_scope(tenant_id)
         agents = registry.list_agents(tenant_id=tenant_id)
@@ -798,7 +813,7 @@ def list_agents(tenant_id: Optional[str] = None, authorization: Optional[str] = 
 @app.get("/agents/{agent_id}")
 def get_agent(agent_id: str, tenant_id: Optional[str] = None, authorization: Optional[str] = Header(None)):
     """Get a single agent's full identity record (admin, or the agent itself)."""
-    _require_agent_or_admin(authorization, agent_id)
+    _require_agent_or_admin(authorization, agent_id, viewer=True)
     agent = registry.get_agent(agent_id)
     if not agent:
         raise HTTPException(404, f"Agent '{agent_id}' not found")
@@ -1023,7 +1038,7 @@ def export_audit(
     verify: bool = False,
     authorization: Optional[str] = Header(None),
 ):
-    verify_admin(authorization)
+    _require_viewer(authorization)
     cutoff = _parse_iso(since) if since else None
     entries = []
     for entry in audit_logger.iter_events():
@@ -1049,7 +1064,7 @@ def prune_audit(req: AuditPruneRequest, authorization: Optional[str] = Header(No
 @app.get("/agents/{agent_id}/keys")
 def list_agent_keys(agent_id: str, tenant_id: Optional[str] = None, authorization: Optional[str] = Header(None)):
     """An agent's public keys (admin, or the agent itself)."""
-    _require_agent_or_admin(authorization, agent_id)
+    _require_agent_or_admin(authorization, agent_id, viewer=True)
     agent = registry.get_agent(agent_id)
     if not agent:
         raise HTTPException(404, f"Agent '{agent_id}' not found")
@@ -2007,7 +2022,7 @@ def delegate_token(req: DelegateRequest):
 @app.get("/tokens/delegations")
 def list_delegations(limit: int = 100, authorization: Optional[str] = Header(None)):
     """List active in-memory delegation records for live dashboard views (admin)."""
-    verify_admin(authorization)
+    _require_viewer(authorization)
     rows = []
     for jti, delegated in delegation_chain._delegations.items():
         chain = delegated.delegation_chain if isinstance(delegated.delegation_chain, list) else []

@@ -52,6 +52,7 @@ services:
       VESTIGIA_SECRET_SALT: "${VESTIGIA_SECRET_SALT?run ./scripts/init_env.sh first}"
       ARTO_BIND_HOST: "0.0.0.0"  # inside the container; the port is published to this computer only
       VESTIGIA_API_KEY: "${VESTIGIA_API_KEY:?run ./scripts/init_env.sh first}"
+      VERITYFLUX_JWT_SECRET: "${VERITYFLUX_JWT_SECRET:?run ./scripts/init_env.sh first}"  # signs console sign-ins
       VESTIGIA_LEDGER_STRICT: "true"  # no database: stop, don't start an empty record
       VESTIGIA_DB_DSN: "postgresql://arto:${ARTO_DB_PASSWORD}@postgres:5432/arto"
     ports:
@@ -81,6 +82,7 @@ services:
       TESSERA_SECRET_KEY: "${TESSERA_SECRET_KEY:?run ./scripts/init_env.sh first}"
       TESSERA_ADMIN_KEY: "${TESSERA_ADMIN_KEY:?run ./scripts/init_env.sh first}"
       ARTO_BIND_HOST: "0.0.0.0"  # inside the container; the port is published to this computer only
+      VERITYFLUX_JWT_SECRET: "${VERITYFLUX_JWT_SECRET:?run ./scripts/init_env.sh first}"  # signs console sign-ins
       TESSERA_REGISTRY_STRICT: "true"  # no database: stop, don't start with no agents
       TESSERA_DB_DSN: "postgresql://arto:${ARTO_DB_PASSWORD}@postgres:5432/arto"
       MLRT_INTEGRATION_ENABLED: "true"
@@ -117,6 +119,7 @@ services:
       ARTO_BIND_HOST: "0.0.0.0"  # inside the container; the port is published to this computer only
       # Admin API key. Interpolated from the shell or the project .env; CI sets a placeholder.
       VERITYFLUX_API_KEY: "${VERITYFLUX_API_KEY:?run ./scripts/init_env.sh first}"
+      VERITYFLUX_JWT_SECRET: "${VERITYFLUX_JWT_SECRET:?run ./scripts/init_env.sh first}"  # signs console sign-ins
       VERITYFLUX_STORE_STRICT: "true"  # no database: stop, don't start with no agents
       VERITYFLUX_DB_DSN: "postgresql://arto:${ARTO_DB_PASSWORD}@postgres:5432/arto"
       MLRT_INTEGRATION_ENABLED: "true"
@@ -130,6 +133,28 @@ services:
       vestigia-api:
         condition: service_started
 
+  # The console, at http://127.0.0.1:5173. It holds no keys: people sign in, see scripts/users.sh.
+  console:
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    environment:
+      TESSERA_UPSTREAM: "http://tessera-api:8001"
+      VESTIGIA_UPSTREAM: "http://vestigia-api:8002"
+      VERITYFLUX_UPSTREAM: "http://verityflux-api:8003"
+    ports:
+      - "127.0.0.1:${CONSOLE_PORT:-5173}:80"
+    depends_on:
+      - tessera-api
+      - vestigia-api
+      - verityflux-api
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/index.html"]
+      interval: 10s
+      retries: 5
+
+  # The older dashboards (profile "ui") have no sign-in: whoever opens one acts with the suite's own keys.
   tessera-ui:
     restart: unless-stopped
     env_file:

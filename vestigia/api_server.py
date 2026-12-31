@@ -494,8 +494,8 @@ def _get_siem_forwarder() -> Optional[ResilientSIEMForwarder]:
     return _siem_forwarder
 
 
-def _valid_session_jwt(token: str) -> bool:
-    """True if token is a valid ARTO session JWT (HS256, shared secret).
+def _session_role(token: str) -> str:
+    """The role of the person signed in with this token, or "" when it isn't a valid sign-in.
 
     Lets a signed-in user's token authenticate against Vestigia in addition to
     the static VESTIGIA_API_KEY, so the suite shares one user identity. The
@@ -504,13 +504,19 @@ def _valid_session_jwt(token: str) -> bool:
     """
     secret = os.getenv("ARTO_SESSION_JWT_SECRET") or os.getenv("VERITYFLUX_JWT_SECRET", "")
     if not secret or not token or token.count(".") != 2:
-        return False
+        return ""
     try:
         import jwt as _jwt
-        _jwt.decode(token, secret, algorithms=["HS256"], options={"verify_aud": False})
-        return True
+        claims = _jwt.decode(token, secret, algorithms=["HS256"], options={"verify_aud": False, "require": ["exp"]})
     except Exception:
-        return False
+        return ""
+    if claims.get("token_use") == "refresh":  # only good for getting a new sign-in
+        return ""
+    return str(claims.get("role") or "unknown")
+
+
+# Questions that are asked with POST. They add nothing to the record.
+_LOOKING = {"/verify/attestation", "/anomalies/score", "/nl/query"}
 
 
 def _require_api_key(request: Request, authorization: Optional[str] = Header(None)) -> Optional[TenantContext]:
@@ -555,13 +561,17 @@ def _require_api_key(request: Request, authorization: Optional[str] = Header(Non
             detail="Missing Authorization header",
         )
     scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not (
-        hmac.compare_digest(token, API_KEY or "") or _valid_session_jwt(token)
-    ):
+    if scheme.lower() == "bearer" and hmac.compare_digest(token.encode(), API_KEY.encode()):
+        return None
+    role = _session_role(token) if scheme.lower() == "bearer" else ""
+    if not role:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing Bearer token",
         )
+    # Anyone signed in can read the record; only an admin can add to it or run a playbook.
+    if role != "admin" and request.method not in ("GET", "HEAD") and request.url.path not in _LOOKING:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only an admin can do this")
     return None
 
 
