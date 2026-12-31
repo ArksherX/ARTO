@@ -42,6 +42,10 @@ const samplePlaybooks: Playbook[] = !SAMPLES ? [] : [
   { name: "Credential exfiltration", description: "Response to suspected secret leakage", trigger: "detection.blocked (exfil)", steps: ["Quarantine agent", "Revoke tokens", "Notify on-call", "Open incident"] },
 ];
 
+const when = (t: any): string => typeof t === "string" ? t : [
+  t?.action_type && `action ${t.action_type}`, t?.status && `status ${t.status}`, t?.min_risk != null && `risk ${t.min_risk} or more`,
+].filter(Boolean).join(", ");
+
 export function usePlaybooks() {
   return useQuery<Sourced<Playbook[]>>({
     queryKey: ["vestigia", "playbooks"],
@@ -52,8 +56,8 @@ export function usePlaybooks() {
         const raw: any[] = (r.data as any)?.playbooks ?? (Array.isArray(r.data) ? r.data : []);
         const rows: Playbook[] = raw.map((p) => ({
           name: String(p?.name ?? ""), description: String(p?.description ?? ""),
-          trigger: String(p?.trigger ?? ""),
-          steps: Array.isArray(p?.steps) ? p.steps.map(String) : [],
+          trigger: when(p?.trigger),
+          steps: Array.isArray(p?.steps) ? p.steps.map((s: unknown) => String(s).replace(/_/g, " ")) : [],
         }));
         return { source: "live", data: rows };
       } catch {

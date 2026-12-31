@@ -84,6 +84,13 @@ class AccessAuditLogger:
 
     @staticmethod
     def is_suspicious(rows_accessed: int, now_utc: Optional[datetime] = None) -> bool:
-        now_utc = now_utc or datetime.now(UTC)
-        off_hours = now_utc.hour < 6 or now_utc.hour > 22
-        return rows_accessed > 1000 or off_hours
+        """A very large read, or any read in the closed hours if VESTIGIA_CLOSED_HOURS_UTC names them ("23-6" is from
+        23:00 until 06:00 UTC). Without it no hour is suspicious: night in one country is a working day in another."""
+        if rows_accessed > 1000:
+            return True
+        try:
+            start, end = (int(h) for h in os.getenv("VESTIGIA_CLOSED_HOURS_UTC", "").split("-"))
+        except ValueError:
+            return False
+        hour = (now_utc or datetime.now(UTC)).hour
+        return start <= hour < end if start <= end else hour >= start or hour < end
